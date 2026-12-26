@@ -3,6 +3,7 @@
 body{font:15px/1.5 Inter,system-ui,sans-serif;background:var(--creme);color:var(--texto);color-scheme:light}
 h1,h2{font-family:'Playfair Display',serif;color:var(--vinho)}
 h1{font-size:26px}h2{font-size:18px;margin-bottom:12px}
+h2+.sub{margin:-10px 0 12px;font-size:12px;color:var(--apagado)}
 input,select,button,textarea{font:inherit;color:inherit}
 input,select,textarea{width:100%;padding:10px 12px;border:1px solid var(--linha);border-radius:10px;background:#fff;min-width:0}
 label{display:block;font-size:13px;color:var(--apagado)}

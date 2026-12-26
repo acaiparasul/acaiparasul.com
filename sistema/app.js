@@ -65,7 +65,7 @@ function telaLogin(erro = "") {
   };
 }
 
-const PAGINAS = { painel: "Painel", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos" };
+const PAGINAS = { painel: "Faturamento", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos" };
 
 function desenhar() {
   const pagina = PAGINAS[location.hash.slice(1)] ? location.hash.slice(1) : "painel";
@@ -108,7 +108,7 @@ function painel(main) {
   const fatMes = soma(vm, totalVenda);
   const maximo = Math.max(1, ...atual, ...antes);
 
-  main.innerHTML = `<div class="topo"><h1>Painel</h1><div class="filtros">
+  main.innerHTML = `<div class="topo"><h1>Faturamento</h1><div class="filtros">
       <select id="mes" aria-label="Mês">${MESES.map((n, i) => `<option value="${i + 1}" ${i + 1 === mes ? "selected" : ""}>${n}</option>`).join("")}</select>
       <select id="ano" aria-label="Ano">${anos.map(a => `<option ${a === ano ? "selected" : ""}>${a}</option>`).join("")}</select>
       <button class="principal" id="nova">+ Nova venda</button></div></div>
@@ -129,9 +129,9 @@ function painel(main) {
         ${MESES.map((n, i) => `<tr><td>${n}</td><td class="n">${reais(antes[i])}</td><td class="n">${reais(atual[i])}</td></tr>`).join("")}</table></details>
     </div>
     <div class="grade">
-      <div class="cartao"><h2>Produtos em ${ano}</h2>${ranking(doAno(ano).flatMap(v => v.itens), i => [i.produto_nome, i.tamanho].filter(Boolean).join(" · "), i => i.valor_total)}</div>
-      <div class="cartao"><h2>Clientes em ${ano}</h2>${ranking(doAno(ano), v => v.cliente_nome, totalVenda)}</div>
-      <div class="cartao"><h2>Pagamentos em ${ano}</h2>${ranking(doAno(ano), v => v.forma_pagamento || "Não informado", totalVenda)}</div>
+      <div class="cartao"><h2>Top 10 produtos que mais venderam</h2><p class="sub">Em valor vendido, em ${ano}</p>${ranking(doAno(ano).flatMap(v => v.itens), i => [i.produto_nome, i.tamanho].filter(Boolean).join(" · "), i => i.valor_total, 10)}</div>
+      <div class="cartao"><h2>Top 10 clientes que mais compraram</h2><p class="sub">Em valor comprado, em ${ano}</p>${ranking(doAno(ano), v => v.cliente_nome, totalVenda, 10)}</div>
+      <div class="cartao"><h2>Como os clientes mais pagaram</h2><p class="sub">Em valor, em ${ano}</p>${ranking(doAno(ano), v => v.forma_pagamento || "Não informado", totalVenda)}</div>
     </div>`;
 
   main.querySelector("#mes").onchange = e => { filtro.mes = Number(e.target.value); desenhar(); };
