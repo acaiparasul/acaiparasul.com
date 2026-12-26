@@ -36,7 +36,12 @@
     },
     async salvarVenda(v) { ok(await sb.rpc("salvar_venda", { v })); },
     async cancelarVenda(id) { ok(await sb.from("vendas").update({ cancelada: true }).eq("id", id)); },
-    async salvarCliente(c) { ok(await sb.from("clientes").update({ nome: c.nome, contato: c.contato }).eq("id", c.id)); },
+    async salvarCliente(c) {
+      const campos = { nome: c.nome, contato: c.contato };
+      if (c.id) return ok(await sb.from("clientes").update(campos).eq("id", c.id));
+      // O banco gera o código do cliente novo.
+      return ok(await sb.from("clientes").insert(campos).select("codigo").single());
+    },
     async salvarProduto(p) {
       ok(p.id ? await sb.from("produtos").update(p).eq("id", p.id) : await sb.from("produtos").insert(p));
     },
@@ -67,9 +72,10 @@
   };
 
   let memoria;
+  const proximoCodigo = clientes => "C" + String(1 + Math.max(0, ...clientes.map(c => /^C\d{7}$/.test(c.codigo) ? Number(c.codigo.slice(1)) : 0))).padStart(7, "0");
   const nova = (v, id, clientes) => {
     let c = clientes.find(x => x.nome.toLowerCase() === v.cliente.toLowerCase());
-    if (!c) clientes.push(c = { id: clientes.length + 1, nome: v.cliente, contato: null });
+    if (!c) clientes.push(c = { id: clientes.length + 1, nome: v.cliente, contato: null, codigo: v.codigo && v.codigo !== "APS00000" ? v.codigo : proximoCodigo(clientes) });
     return {
       id, data: v.data, cliente_id: c.id, cliente_nome: v.cliente, forma_pagamento: v.forma,
       bandeira: v.bandeira, frete: v.frete, taxa_valor: v.taxa_valor, cancelada: false,
@@ -106,7 +112,12 @@
     },
     async salvarVenda(v) { memoria.vendas.push(nova(v, memoria.vendas.length + 1, memoria.clientes)); },
     async cancelarVenda(id) { memoria.vendas.find(v => v.id === id).cancelada = true; },
-    async salvarCliente(c) { Object.assign(memoria.clientes.find(x => x.id === c.id), c); },
+    async salvarCliente(c) {
+      if (c.id) return void Object.assign(memoria.clientes.find(x => x.id === c.id), c);
+      const novo = { ...c, id: memoria.clientes.length + 1, codigo: proximoCodigo(memoria.clientes) };
+      memoria.clientes.push(novo);
+      return novo;
+    },
     async incluirContas(lista) { for (const c of lista) memoria.contas.push({ ...c, id: Math.max(0, ...memoria.contas.map(x => x.id)) + 1 }); },
     async salvarConta(id, campos) { Object.assign(memoria.contas.find(x => x.id === id), campos); },
     async excluirConta(id) { memoria.contas = memoria.contas.filter(x => x.id !== id); },

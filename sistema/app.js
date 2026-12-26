@@ -141,7 +141,7 @@ function novaVenda(main) {
         <label>Cliente<input name="cliente" list="clientes" required autocomplete="off" value="${esc(origem?.cliente_nome)}"></label>
         <label>Data<input name="data" type="date" required value="${origem?.data || hoje()}"></label>
       </div>
-      <datalist id="clientes">${db.clientes.map(c => `<option value="${esc(c.nome)}">`).join("")}</datalist>
+      <datalist id="clientes">${db.clientes.map(c => `<option value="${esc(c.nome)}" label="${esc(c.codigo || "")}">`).join("")}</datalist>
       <datalist id="produtos">${produtos.map(p => `<option value="${esc(chaveProduto(p))}">`).join("")}</datalist>
       <div id="itens" class="form"></div>
       <div><button type="button" id="mais">+ Outro produto</button></div>
@@ -256,10 +256,10 @@ function listaClientes(main) {
     resumo.set(v.cliente_id, r);
   }
   comBusca(main, "Clientes", "buscaCliente", (area, termo) => {
-    const lista = db.clientes.filter(c => c.nome.toLowerCase().includes(termo))
+    const lista = db.clientes.filter(c => `${c.nome} ${c.codigo || ""}`.toLowerCase().includes(termo))
       .sort((a, b) => (resumo.get(b.id)?.total || 0) - (resumo.get(a.id)?.total || 0));
-    area.innerHTML = `<table><tr><th>Cliente</th><th>Última compra</th><th class="n">Compras</th><th class="n">Total</th><th></th></tr>
-      ${lista.slice(0, 100).map(c => { const r = resumo.get(c.id); return `<tr><td><b>${esc(c.nome)}</b><br><small>${esc(c.contato)}</small></td>
+    area.innerHTML = `<table><tr><th>Código</th><th>Cliente</th><th>Última compra</th><th class="n">Compras</th><th class="n">Total</th><th></th></tr>
+      ${lista.slice(0, 100).map(c => { const r = resumo.get(c.id); return `<tr><td>${esc(c.codigo || "—")}</td><td><b>${esc(c.nome)}</b><br><small>${esc(c.contato)}</small></td>
         <td>${r ? dataBR(r.ultima) : "—"}</td><td class="n">${r?.vezes || 0}</td><td class="n">${reais(r?.total)}</td>
         <td class="n"><button class="leve" data-id="${c.id}">Editar</button></td></tr>`; }).join("")}</table>
       ${lista.length > 100 ? `<p><small>Mostrando 100 de ${lista.length}. Use a busca.</small></p>` : ""}`;
@@ -272,7 +272,22 @@ function listaClientes(main) {
         try { await Dados.salvarCliente({ ...c, nome: nome.trim(), contato: contato ?? c.contato }); db = await Dados.carregar(); desenhar(); }
         catch (erro) { avisar(`Não salvou: ${erro.message}`); }
       };
-  });
+  }, `<button class="principal" id="novo-cliente">+ Cliente</button>`);
+  main.querySelector("#novo-cliente").onclick = async () => {
+    const nome = prompt("Nome do novo cliente")?.trim();
+    if (!nome) return;
+    const igual = db.clientes.find(c => c.nome.toLowerCase() === nome.toLowerCase());
+    if (igual) return avisar(`Já existe: ${igual.nome}, código ${igual.codigo || "sem código"}.`);
+    const contato = prompt("Telefone ou contato (pode deixar em branco)", "");
+    if (contato === null) return;
+    try {
+      const novo = await Dados.salvarCliente({ nome, contato: contato.trim() || null });
+      db = await Dados.carregar();
+      filtro.buscaCliente = novo.codigo || nome;
+      desenhar();
+      avisar(`Cliente cadastrado com o código ${novo.codigo}.`);
+    } catch (erro) { avisar(`Não salvou: ${erro.message}`); }
+  };
 }
 
 function listaProdutos(main) {
