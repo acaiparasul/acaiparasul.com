@@ -21,7 +21,7 @@ button:disabled{opacity:.6;cursor:wait}
 header{background:var(--roxo);color:#fff;display:flex;align-items:center;gap:16px;padding:10px 20px;position:sticky;top:0;z-index:5}
 header img{width:40px;height:40px;border-radius:50%}
 header b{font-family:'Playfair Display',serif;color:var(--ouro-claro);font-size:20px}
-nav{display:flex;gap:4px;margin-left:auto}
+nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;margin-left:auto;min-width:0;flex:1}
 nav a{color:#fff;text-decoration:none;padding:8px 12px;border-radius:8px;font-size:14px}
 nav a.ativo{background:var(--vinho);box-shadow:inset 0 -2px 0 var(--ouro-claro)}
 header button{background:none;border-color:#ffffff55;color:#fff;font-size:13px}
@@ -69,7 +69,7 @@ tr.cancelada td{color:var(--apagado);text-decoration:line-through}
 
 @media(max-width:760px){
   header{padding:8px 12px}
-  nav{position:fixed;left:0;right:0;bottom:0;background:var(--roxo);justify-content:space-between;padding:8px 4px;margin:0;z-index:6;overflow-x:auto}
+  nav{position:fixed;left:0;right:0;bottom:0;background:var(--roxo);flex-wrap:nowrap;justify-content:space-between;padding:8px 4px;margin:0;z-index:6;overflow-x:auto}
   nav a{font-size:12px;padding:8px 6px;white-space:nowrap}
   header button{margin-left:auto}
   .item{grid-template-columns:1fr 1fr auto}.item label:first-child{grid-column:1/-1}

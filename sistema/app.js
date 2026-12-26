@@ -35,7 +35,7 @@ function telaLogin(erro = "") {
   };
 }
 
-const PAGINAS = { painel: "Painel", venda: "Nova venda", vendas: "Vendas", contas: "Contas", caixa: "Caixa", clientes: "Clientes", produtos: "Produtos" };
+const PAGINAS = { painel: "Painel", venda: "Nova venda", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos" };
 
 function desenhar() {
   const pagina = PAGINAS[location.hash.slice(1)] ? location.hash.slice(1) : "painel";
@@ -45,7 +45,7 @@ function desenhar() {
   const sair = app.querySelector("#sair");
   if (sair) sair.onclick = async () => { await Dados.sair(); db = null; telaLogin(); };
   const main = app.querySelector("main");
-  ({ painel, venda: novaVenda, vendas: listaVendas, contas: listaContas, caixa: telaCaixa, clientes: listaClientes, produtos: listaProdutos })[pagina](main);
+  ({ painel, venda: novaVenda, vendas: listaVendas, contas: listaContas, caixa: telaCaixa, metas: telaMetas, prospeccao: telaProspeccao, clientes: listaClientes, produtos: listaProdutos })[pagina](main);
   if (Dados.demo) main.insertAdjacentHTML("afterbegin", `<p class="aviso">Modo demonstração: dados da planilha, neste computador. Nada é gravado.</p>`);
 }
 
@@ -279,9 +279,11 @@ function listaProdutos(main) {
   comBusca(main, "Produtos", "buscaProduto", (area, termo) => {
     const lista = db.produtos.filter(p => chaveProduto(p).toLowerCase().includes(termo))
       .sort((a, b) => chaveProduto(a).localeCompare(chaveProduto(b)));
-    area.innerHTML = `<table><tr><th>Produto</th><th>Tamanho</th><th>Tipo</th><th class="n">Preço</th><th></th></tr>
+    area.innerHTML = `<table><tr><th>Produto</th><th>Tamanho</th><th>Tipo</th><th class="n">Preço</th><th class="n">Custo</th><th class="n">Margem</th><th></th></tr>
       ${lista.map(p => `<tr><td>${esc(p.nome)}${p.ativo ? "" : " <small>(inativo)</small>"}</td><td>${esc(p.tamanho)}</td><td>${esc(p.tipo)}</td>
-        <td class="n">${reais(Number(p.preco))}</td><td class="n"><button class="leve" data-preco="${p.id}">Preço</button>
+        <td class="n">${reais(Number(p.preco))}</td><td class="n">${p.custo == null ? "—" : reais(Number(p.custo))}</td>
+        <td class="n">${p.custo == null || !Number(p.preco) ? "—" : `${Math.round((1 - p.custo / p.preco) * 100)}%`}</td>
+        <td class="n"><button class="leve" data-preco="${p.id}">Preço</button><button class="leve" data-custo="${p.id}">Custo</button>
         <button class="leve" data-ativo="${p.id}">${p.ativo ? "Desativar" : "Ativar"}</button></td></tr>`).join("")}</table>`;
     const gravar = async p => {
       try { await Dados.salvarProduto(p); db = await Dados.carregar(); desenhar(); }
@@ -291,6 +293,9 @@ function listaProdutos(main) {
     for (const b of area.querySelectorAll("[data-preco]"))
       b.onclick = () => { const p = achar(b.dataset.preco); const n = prompt(`Novo preço de ${chaveProduto(p)}`, p.preco);
         if (n !== null) gravar({ id: p.id, nome: p.nome, tipo: p.tipo, tamanho: p.tamanho, ativo: p.ativo, preco: numero(n) }); };
+    for (const b of area.querySelectorAll("[data-custo]"))
+      b.onclick = () => { const p = achar(b.dataset.custo); const n = prompt(`Custo de uma unidade de ${chaveProduto(p)}`, p.custo ?? "");
+        if (n !== null && n.trim()) gravar({ id: p.id, nome: p.nome, tipo: p.tipo, tamanho: p.tamanho, ativo: p.ativo, preco: p.preco, custo: numero(n) }); };
     for (const b of area.querySelectorAll("[data-ativo]"))
       b.onclick = () => { const p = achar(b.dataset.ativo);
         gravar({ id: p.id, nome: p.nome, tipo: p.tipo, tamanho: p.tamanho, preco: p.preco, ativo: !p.ativo }); };

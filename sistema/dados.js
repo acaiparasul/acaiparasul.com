@@ -30,7 +30,9 @@
       ]);
       // Se a tabela de contas ainda não existir, o resto do sistema segue funcionando.
       const contas = await tudo("contas", "*", "vencimento").catch(() => null);
-      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas };
+      const metas = await sb.from("metas").select("*").then(ok).catch(() => null);
+      const prospectos = await tudo("prospectos", "*", "nome").catch(() => null);
+      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas, metas, prospectos };
     },
     async salvarVenda(v) { ok(await sb.rpc("salvar_venda", { v })); },
     async cancelarVenda(id) { ok(await sb.from("vendas").update({ cancelada: true }).eq("id", id)); },
@@ -43,6 +45,16 @@
     async excluirConta(id) { ok(await sb.from("contas").delete().eq("id", id)); },
     async importarContas(lista) {
       ok(await sb.from("contas").upsert(lista, { onConflict: "chave_importacao", ignoreDuplicates: true }));
+    },
+    async salvarMetas(lista) { ok(await sb.from("metas").upsert(lista, { onConflict: "ano,mes" })); },
+    async salvarProspecto(id, campos) {
+      ok(id ? await sb.from("prospectos").update(campos).eq("id", id) : await sb.from("prospectos").insert(campos));
+    },
+    async importarGestao(a) {
+      // Só preenche produto que ainda não tem custo, para não apagar ajuste feito na tela.
+      for (const c of a.custos)
+        ok(await sb.from("produtos").update({ custo: c.custo }).eq("nome", c.nome).eq("tamanho", c.tamanho).is("custo", null));
+      ok(await sb.from("prospectos").upsert(a.prospectos, { onConflict: "chave_importacao", ignoreDuplicates: true }));
     },
     async importar(arquivo, progresso) {
       ok(await sb.from("produtos").upsert(arquivo.produtos, { onConflict: "nome,tipo,tamanho", ignoreDuplicates: true }));
@@ -79,11 +91,15 @@
       const clientes = [];
       const f = await fetch("../planilha/financeiro.json");
       const contas = f.ok ? (await f.json()).contas.map((c, i) => ({ id: i + 1, ...c })) : [];
+      const g = await fetch("../planilha/gestao.json");
+      const gestao = g.ok ? await g.json() : { custos: [], prospectos: [] };
       memoria = {
         contas,
+        metas: [],
+        prospectos: gestao.prospectos.map((p, i) => ({ id: i + 1, ...p })),
         clientes,
         vendas: a.vendas.map((v, i) => nova(v, i + 1, clientes)),
-        produtos: a.produtos.map((p, i) => ({ id: i + 1, ativo: true, ...p })),
+        produtos: a.produtos.map((p, i) => ({ id: i + 1, ativo: true, custo: gestao.custos.find(c => c.nome === p.nome && c.tamanho === p.tamanho)?.custo ?? null, ...p })),
         taxas: a.taxas,
       };
       return memoria;
@@ -94,6 +110,13 @@
     async incluirContas(lista) { for (const c of lista) memoria.contas.push({ ...c, id: Math.max(0, ...memoria.contas.map(x => x.id)) + 1 }); },
     async salvarConta(id, campos) { Object.assign(memoria.contas.find(x => x.id === id), campos); },
     async excluirConta(id) { memoria.contas = memoria.contas.filter(x => x.id !== id); },
+    async salvarMetas(lista) {
+      for (const n of lista) memoria.metas = [...memoria.metas.filter(m => m.ano !== n.ano || m.mes !== n.mes), n];
+    },
+    async salvarProspecto(id, campos) {
+      if (id) Object.assign(memoria.prospectos.find(x => x.id === id), campos);
+      else memoria.prospectos.push({ ...campos, id: memoria.prospectos.length + 1 });
+    },
     async salvarProduto(p) {
       if (p.id) Object.assign(memoria.produtos.find(x => x.id === p.id), p);
       else memoria.produtos.push({ ...p, id: memoria.produtos.length + 1 });
