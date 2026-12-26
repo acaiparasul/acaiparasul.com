@@ -89,6 +89,44 @@ function ranking(vendasOuItens, nome, valor, limite = 6, formato = reais) {
     <div><i style="width:${Math.max(0, v / maior * 100)}%"></i></div></div>`).join("") || "<p>Sem vendas no período.</p>";
 }
 
+// Gráfico de linha: uma linha por ano, para comparar a sazonalidade mês a mês.
+const CORES_ANO = ["#2F78A8", "#B8862F", "#9A2F58"];
+const corDoAno = a => CORES_ANO[(a - 2024) % 3];
+
+function graficoAnos(caixa, series, formato, curto) {
+  const area = caixa.querySelector(".linhas"), dica = caixa.querySelector(".dica");
+  const desenharLinhas = () => {
+    const w = area.clientWidth, h = 230, esq = 48, dir = 10, topo = 10, base = 24;
+    if (!w) return;
+    const bruto = Math.max(1, ...series.flatMap(s => s.valores.filter(v => v !== null))) / 4;
+    const casa = 10 ** Math.floor(Math.log10(bruto));
+    const passo = [1, 2, 2.5, 5, 10].find(m => m * casa >= bruto) * casa;
+    const x = i => esq + i * (w - esq - dir) / 11, y = v => topo + (1 - v / (passo * 4)) * (h - topo - base);
+    const grade = [0, 1, 2, 3, 4].map(k => `<line x1="${esq}" x2="${w - dir}" y1="${y(k * passo)}" y2="${y(k * passo)}" class="grade-linha"/>
+      <text x="${esq - 6}" y="${y(k * passo) + 4}" text-anchor="end">${curto(k * passo)}</text>`).join("");
+    const meses = MESES.map((n, i) => w < 420 && i % 2 ? "" : `<text x="${x(i)}" y="${h - 6}" text-anchor="middle">${n}</text>`).join("");
+    const linhas = series.map(s => {
+      const pontos = s.valores.map((v, i) => v === null ? null : [x(i), y(v)]).filter(Boolean);
+      return `<polyline points="${pontos.join(" ")}" fill="none" stroke="${s.cor}" stroke-width="2" stroke-linejoin="round"/>
+        ${pontos.map(([px, py]) => `<circle cx="${px}" cy="${py}" r="4" fill="${s.cor}" stroke="#fff" stroke-width="2"/>`).join("")}`;
+    }).join("");
+    const toques = MESES.map((n, i) => `<rect x="${x(i) - (w - esq - dir) / 22}" y="${topo}" width="${(w - esq - dir) / 11}" height="${h - topo - base}" tabindex="0"
+      data-dica="${n}: ${series.map(s => `${s.ano} ${s.valores[i] === null ? "—" : formato(s.valores[i])}`).join(" · ")}"/>`).join("");
+    area.innerHTML = `<svg width="${w}" height="${h}" role="img" aria-label="Evolução mês a mês por ano">${grade}${meses}${toques}<g pointer-events="none">${linhas}</g></svg>`;
+    for (const r of area.querySelectorAll("rect"))
+      r.onmouseenter = r.onfocus = r.onclick = () => { dica.textContent = r.dataset.dica; };
+  };
+  new ResizeObserver(desenharLinhas).observe(area);
+  desenharLinhas();
+}
+
+const cartaoAnos = (id, titulo, series, formato) => `<div class="cartao" id="${id}" style="margin-bottom:12px"><h2>${titulo}</h2>
+  <div class="legenda">${series.map(s => `<span><i style="background:${s.cor}"></i>${s.ano}</span>`).join("")}</div>
+  <div class="linhas"></div>
+  <p class="dica" aria-live="polite">Toque em um mês para ver os valores.</p>
+  <details><summary>Ver em tabela</summary><table><tr><th>Mês</th>${series.map(s => `<th class="n">${s.ano}</th>`).join("")}</tr>
+    ${MESES.map((n, i) => `<tr><td>${n}</td>${series.map(s => `<td class="n">${s.valores[i] === null ? "—" : formato(s.valores[i])}</td>`).join("")}</tr>`).join("")}</table></details></div>`;
+
 function painel(main) {
   const validas = db.vendas.filter(v => !v.cancelada);
   if (!validas.length && !Dados.demo) return telaImportar(main);
@@ -107,6 +145,15 @@ function painel(main) {
   const variacao = (a, b) => b ? `${a >= b ? "▲" : "▼"} ${Math.abs((a / b - 1) * 100).toFixed(0)}% vs. mesmo período de ${ano - 1}` : `sem vendas em ${ano - 1}`;
   const fatMes = soma(vm, totalVenda);
   const maximo = Math.max(1, ...atual, ...antes);
+  // Evolução dos três últimos anos; meses que ainda não chegaram ficam sem ponto.
+  const agora = hoje().slice(0, 7);
+  const evolucao = valor => [...new Set(validas.map(v => Number(v.data.slice(0, 4))))].sort().slice(-3).map(a => {
+    const m = Array(12).fill(0);
+    for (const v of doAno(a)) m[v.data.slice(5, 7) - 1] += valor(v);
+    return { ano: a, cor: corDoAno(a), valores: m.map((v, i) => `${a}-${String(i + 1).padStart(2, "0")}` > agora ? null : v) };
+  });
+  const emReais = evolucao(totalVenda), emUnidades = evolucao(v => soma(v.itens, i => i.quantidade));
+  const unidades = n => `${n.toLocaleString("pt-BR")} un.`;
 
   main.innerHTML = `<div class="topo"><h1>Faturamento</h1><div class="filtros">
       <select id="mes" aria-label="Mês">${MESES.map((n, i) => `<option value="${i + 1}" ${i + 1 === mes ? "selected" : ""}>${n}</option>`).join("")}</select>
@@ -133,7 +180,11 @@ function painel(main) {
       <div class="cartao"><h2>Top 10 produtos que mais saíram</h2><p class="sub">Em quantidade de unidades, em ${ano}</p>${ranking(doAno(ano).flatMap(v => v.itens), i => [i.produto_nome, i.tamanho].filter(Boolean).join(" · "), i => i.quantidade, 10, n => `${n.toLocaleString("pt-BR")} un.`)}</div>
       <div class="cartao"><h2>Top 10 clientes que mais compraram</h2><p class="sub">Em valor comprado, em ${ano}</p>${ranking(doAno(ano), v => v.cliente_nome, totalVenda, 10)}</div>
       <div class="cartao"><h2>Como os clientes mais pagaram</h2><p class="sub">Em valor, em ${ano}</p>${ranking(doAno(ano), v => v.forma_pagamento || "Não informado", totalVenda)}</div>
-    </div>`;
+    </div>
+    ${cartaoAnos("anos-reais", "Vendas ano a ano, em reais", emReais, reais)}
+    ${cartaoAnos("anos-unidades", "Vendas ano a ano, em unidades de produto", emUnidades, unidades)}`;
+  graficoAnos(main.querySelector("#anos-reais"), emReais, reais, n => n >= 1000 ? `${(n / 1000).toLocaleString("pt-BR")} mil` : n.toLocaleString("pt-BR"));
+  graficoAnos(main.querySelector("#anos-unidades"), emUnidades, unidades, n => n.toLocaleString("pt-BR"));
 
   main.querySelector("#mes").onchange = e => { filtro.mes = Number(e.target.value); desenhar(); };
   main.querySelector("#ano").onchange = e => { filtro.ano = Number(e.target.value); desenhar(); };

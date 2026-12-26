@@ -45,6 +45,11 @@ main{max-width:1100px;margin:0 auto;padding:20px 16px 90px}
 .mes span{flex:1;max-width:22px;border-radius:4px 4px 0 0;min-height:0}
 .mes:hover,.mes:focus{background:var(--cinza)}
 .rotulos{display:flex;gap:6px;font-size:11px;color:var(--apagado);text-align:center;margin-top:4px}.rotulos span{flex:1}
+.linhas svg{display:block;overflow:visible}
+.linhas text{font-size:11px;fill:var(--apagado)}
+.linhas .grade-linha{stroke:var(--linha);stroke-width:1}
+.linhas rect{fill:transparent;outline-offset:-2px}
+.linhas rect:hover,.linhas rect:focus{fill:var(--cinza)}
 .dica{font-size:13px;min-height:22px;margin-top:6px;color:var(--texto)}
 details{margin-top:8px;font-size:13px}summary{cursor:pointer;color:var(--vinho)}
 
