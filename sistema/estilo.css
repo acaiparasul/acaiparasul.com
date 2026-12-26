@@ -65,10 +65,12 @@ tr.cancelada td{color:var(--apagado);text-decoration:line-through}
 .total strong{font-size:30px;color:var(--vinho)}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;background:var(--texto);color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:9;max-width:90vw}
 
+.atraso{color:#A11D2B;font-weight:600}
+
 @media(max-width:760px){
   header{padding:8px 12px}
-  nav{position:fixed;left:0;right:0;bottom:0;background:var(--roxo);justify-content:space-around;padding:8px 4px;margin:0;z-index:6}
-  nav a{font-size:12px;padding:8px 6px}
+  nav{position:fixed;left:0;right:0;bottom:0;background:var(--roxo);justify-content:space-between;padding:8px 4px;margin:0;z-index:6;overflow-x:auto}
+  nav a{font-size:12px;padding:8px 6px;white-space:nowrap}
   header button{margin-left:auto}
   .item{grid-template-columns:1fr 1fr auto}.item label:first-child{grid-column:1/-1}
   .colunas,.rotulos{gap:2px}

@@ -2,8 +2,8 @@
 // computador, usa o arquivo da planilha em modo demonstração (nada é gravado).
 (() => {
   const local = ["localhost", "127.0.0.1"].includes(location.hostname);
-  const demo = local && !window.CONFIG.chave;
-  const sb = window.CONFIG.chave ? window.supabase.createClient(window.CONFIG.url, window.CONFIG.chave) : null;
+  const demo = local && (!window.CONFIG.chave || new URLSearchParams(location.search).has("demo"));
+  const sb = window.CONFIG.chave && !demo ? window.supabase.createClient(window.CONFIG.url, window.CONFIG.chave) : null;
 
   const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
 
@@ -28,13 +28,21 @@
         tudo("produtos", "*", "nome"),
         tudo("taxas_pagamento", "*", "forma"),
       ]);
-      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas };
+      // Se a tabela de contas ainda não existir, o resto do sistema segue funcionando.
+      const contas = await tudo("contas", "*", "vencimento").catch(() => null);
+      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas };
     },
     async salvarVenda(v) { ok(await sb.rpc("salvar_venda", { v })); },
     async cancelarVenda(id) { ok(await sb.from("vendas").update({ cancelada: true }).eq("id", id)); },
     async salvarCliente(c) { ok(await sb.from("clientes").update({ nome: c.nome, contato: c.contato }).eq("id", c.id)); },
     async salvarProduto(p) {
       ok(p.id ? await sb.from("produtos").update(p).eq("id", p.id) : await sb.from("produtos").insert(p));
+    },
+    async incluirContas(lista) { ok(await sb.from("contas").insert(lista)); },
+    async salvarConta(id, campos) { ok(await sb.from("contas").update(campos).eq("id", id)); },
+    async excluirConta(id) { ok(await sb.from("contas").delete().eq("id", id)); },
+    async importarContas(lista) {
+      ok(await sb.from("contas").upsert(lista, { onConflict: "chave_importacao", ignoreDuplicates: true }));
     },
     async importar(arquivo, progresso) {
       ok(await sb.from("produtos").upsert(arquivo.produtos, { onConflict: "nome,tipo,tamanho", ignoreDuplicates: true }));
@@ -69,7 +77,10 @@
       if (!r.ok) throw new Error("Rode scripts/preparar_importacao.py primeiro.");
       const a = await r.json();
       const clientes = [];
+      const f = await fetch("../planilha/financeiro.json");
+      const contas = f.ok ? (await f.json()).contas.map((c, i) => ({ id: i + 1, ...c })) : [];
       memoria = {
+        contas,
         clientes,
         vendas: a.vendas.map((v, i) => nova(v, i + 1, clientes)),
         produtos: a.produtos.map((p, i) => ({ id: i + 1, ativo: true, ...p })),
@@ -80,6 +91,9 @@
     async salvarVenda(v) { memoria.vendas.push(nova(v, memoria.vendas.length + 1, memoria.clientes)); },
     async cancelarVenda(id) { memoria.vendas.find(v => v.id === id).cancelada = true; },
     async salvarCliente(c) { Object.assign(memoria.clientes.find(x => x.id === c.id), c); },
+    async incluirContas(lista) { for (const c of lista) memoria.contas.push({ ...c, id: Math.max(0, ...memoria.contas.map(x => x.id)) + 1 }); },
+    async salvarConta(id, campos) { Object.assign(memoria.contas.find(x => x.id === id), campos); },
+    async excluirConta(id) { memoria.contas = memoria.contas.filter(x => x.id !== id); },
     async salvarProduto(p) {
       if (p.id) Object.assign(memoria.produtos.find(x => x.id === p.id), p);
       else memoria.produtos.push({ ...p, id: memoria.produtos.length + 1 });

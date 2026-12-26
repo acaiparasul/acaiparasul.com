@@ -35,7 +35,7 @@ function telaLogin(erro = "") {
   };
 }
 
-const PAGINAS = { painel: "Painel", venda: "Nova venda", vendas: "Vendas", clientes: "Clientes", produtos: "Produtos" };
+const PAGINAS = { painel: "Painel", venda: "Nova venda", vendas: "Vendas", contas: "Contas", caixa: "Caixa", clientes: "Clientes", produtos: "Produtos" };
 
 function desenhar() {
   const pagina = PAGINAS[location.hash.slice(1)] ? location.hash.slice(1) : "painel";
@@ -45,7 +45,7 @@ function desenhar() {
   const sair = app.querySelector("#sair");
   if (sair) sair.onclick = async () => { await Dados.sair(); db = null; telaLogin(); };
   const main = app.querySelector("main");
-  ({ painel, venda: novaVenda, vendas: listaVendas, clientes: listaClientes, produtos: listaProdutos })[pagina](main);
+  ({ painel, venda: novaVenda, vendas: listaVendas, contas: listaContas, caixa: telaCaixa, clientes: listaClientes, produtos: listaProdutos })[pagina](main);
   if (Dados.demo) main.insertAdjacentHTML("afterbegin", `<p class="aviso">Modo demonstração: dados da planilha, neste computador. Nada é gravado.</p>`);
 }
 
@@ -304,6 +304,153 @@ function listaProdutos(main) {
     try { await Dados.salvarProduto({ nome, tamanho, tipo, preco, ativo: true }); db = await Dados.carregar(); desenhar(); }
     catch (erro) { avisar(`Não salvou: ${erro.message}`); }
   };
+}
+
+/* ---------- financeiro ---------- */
+const NATUREZAS = { PJ: "Empresa", PF: "Pessoal", "": "Tudo" };
+filtro.natureza = "PJ";
+filtro.situacao = "abertas";
+const situacao = c => c.pago_em ? "Paga" : c.vencimento < hoje() ? "Atrasada" : "A vencer";
+const daNatureza = c => !filtro.natureza || c.natureza === filtro.natureza;
+const seletor = (id, rotulo, opcoes, atual) => `<select id="${id}" aria-label="${rotulo}">${Object.entries(opcoes)
+  .map(([v, n]) => `<option value="${v}" ${String(v) === String(atual) ? "selected" : ""}>${n}</option>`).join("")}</select>`;
+const semContas = main => { main.innerHTML = `<div class="cartao"><h2>Falta criar a tabela de contas</h2><p>Rode o código da fase 2 no Supabase e recarregue a página.</p></div>`; };
+
+async function gravarConta(acao) {
+  try { await acao(); db = await Dados.carregar(); desenhar(); }
+  catch (erro) { avisar(`Não salvou: ${erro.message}`); }
+}
+
+function somarMeses(data, n) {
+  const [a, m, d] = data.split("-").map(Number);
+  const ultimo = new Date(a, m + n, 0).getDate();
+  return new Date(a, m - 1 + n, Math.min(d, ultimo)).toLocaleDateString("sv-SE");
+}
+
+function formConta(main, conta) {
+  const categorias = [...new Set(db.contas.map(c => c.categoria))].sort();
+  const caixa = main.querySelector("#form-conta");
+  caixa.innerHTML = `<form class="cartao form" style="margin-bottom:12px"><h2>${conta ? "Editar conta" : "Nova conta"}</h2>
+    <div class="duas">
+      <label>Descrição<input name="descricao" required value="${esc(conta?.descricao)}"></label>
+      <label>Valor<input name="valor" inputmode="decimal" required value="${conta?.valor ?? ""}"></label>
+      <label>Vencimento<input name="vencimento" type="date" required value="${conta?.vencimento || hoje()}"></label>
+      <label>Categoria<input name="categoria" list="categorias" value="${esc(conta?.categoria)}"></label>
+      <label>De quem é<select name="natureza"><option value="PJ">Empresa</option><option value="PF" ${conta?.natureza === "PF" ? "selected" : ""}>Pessoal</option></select></label>
+      <label>Tipo<select name="criterio"><option>Variável</option><option ${conta?.criterio === "Fixa" ? "selected" : ""}>Fixa</option></select></label>
+      ${conta ? "" : `<label>Repetir por quantos meses<input name="meses" type="number" min="1" max="60" value="1"></label>
+      <label>Já está paga?<select name="paga"><option value="">Não</option><option value="1">Sim, paguei hoje</option></select></label>`}
+    </div>
+    <datalist id="categorias">${categorias.map(c => `<option value="${esc(c)}">`).join("")}</datalist>
+    <div class="filtros"><button class="principal">Salvar</button><button type="button" id="fechar">Fechar</button></div></form>`;
+  const form = caixa.querySelector("form");
+  caixa.querySelector("#fechar").onclick = () => { caixa.innerHTML = ""; };
+  form.onsubmit = e => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(form));
+    const base = { descricao: f.descricao.trim(), categoria: f.categoria.trim() || "Outros", natureza: f.natureza,
+      criterio: f.criterio, valor: numero(f.valor), vencimento: f.vencimento };
+    form.querySelector(".principal").disabled = true;
+    gravarConta(() => conta ? Dados.salvarConta(conta.id, base)
+      : Dados.incluirContas(Array.from({ length: Number(f.meses) || 1 }, (_, i) =>
+        ({ ...base, vencimento: somarMeses(base.vencimento, i), pago_em: f.paga && !i ? hoje() : null }))));
+  };
+  form.descricao.focus();
+}
+
+function listaContas(main) {
+  if (!db.contas) return semContas(main);
+  const mm = `${filtro.ano}-${String(filtro.mes).padStart(2, "0")}`;
+  const minhas = db.contas.filter(daNatureza);
+  const atrasadas = minhas.filter(c => situacao(c) === "Atrasada");
+  const doMes = minhas.filter(c => c.vencimento.startsWith(mm));
+  const lista = (filtro.situacao === "abertas" ? minhas.filter(c => !c.pago_em && c.vencimento.slice(0, 7) <= mm)
+    : filtro.situacao === "atrasadas" ? atrasadas : doMes).sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+  const anos = Object.fromEntries([...new Set([...db.contas.map(c => c.vencimento.slice(0, 4)), String(filtro.ano)])].sort().map(a => [a, a]));
+
+  main.innerHTML = `<div class="topo"><h1>Contas</h1><div class="filtros">
+      ${seletor("natureza", "De quem", NATUREZAS, filtro.natureza)}
+      ${seletor("situacao", "Mostrar", { abertas: "Em aberto", mes: "Todas do mês", atrasadas: "Só atrasadas" }, filtro.situacao)}
+      ${seletor("mes", "Mês", Object.fromEntries(MESES.map((n, i) => [i + 1, n])), filtro.mes)}
+      ${seletor("ano", "Ano", anos, filtro.ano)}
+      <button class="principal" id="nova">+ Conta</button></div></div>
+    <div id="form-conta"></div>
+    <div class="grade">
+      <div class="cartao"><small>Atrasadas</small><strong>${reais(soma(atrasadas, c => c.valor))}</strong><em>${atrasadas.length} conta(s)</em></div>
+      <div class="cartao"><small>A vencer em ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(doMes.filter(c => situacao(c) === "A vencer"), c => c.valor))}</strong></div>
+      <div class="cartao"><small>Pagas de ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(doMes.filter(c => c.pago_em), c => c.valor))}</strong></div>
+    </div>
+    ${db.contas.length ? "" : `<div class="cartao form" style="margin-bottom:12px"><h2>Trazer as contas da planilha</h2><p>Escolha o arquivo <b>financeiro.json</b>.</p><input type="file" id="arquivo" accept=".json" aria-label="Arquivo de contas"></div>`}
+    <div class="cartao rolagem"><table><tr><th>Vence</th><th>Conta</th><th class="n">Valor</th><th></th></tr>
+      ${lista.map(c => `<tr><td>${dataBR(c.vencimento)}</td>
+        <td><b>${esc(c.descricao)}</b><br><small>${esc(c.categoria)} · ${NATUREZAS[c.natureza]} · <span class="${situacao(c) === "Atrasada" ? "atraso" : ""}">${situacao(c) === "Atrasada" ? "⚠ " : ""}${situacao(c)}${c.pago_em ? ` em ${dataBR(c.pago_em)}` : ""}</span></small></td>
+        <td class="n">${reais(Number(c.valor))}</td>
+        <td class="n"><button class="leve" data-pagar="${c.id}">${c.pago_em ? "Desfazer" : "Paguei"}</button><button class="leve" data-editar="${c.id}">Editar</button><button class="leve" data-excluir="${c.id}">Excluir</button></td></tr>`).join("")
+        || `<tr><td colspan="4">Nenhuma conta aqui.</td></tr>`}</table></div>`;
+
+  for (const s of main.querySelectorAll(".topo select"))
+    s.onchange = () => { filtro[s.id] = ["mes", "ano"].includes(s.id) ? Number(s.value) : s.value; desenhar(); };
+  main.querySelector("#nova").onclick = () => formConta(main);
+  const arquivo = main.querySelector("#arquivo");
+  if (arquivo) arquivo.onchange = e => gravarConta(async () => Dados.importarContas(JSON.parse(await e.target.files[0].text()).contas));
+  const achar = id => db.contas.find(c => c.id === Number(id));
+  for (const b of main.querySelectorAll("[data-pagar]"))
+    b.onclick = () => { const c = achar(b.dataset.pagar); gravarConta(() => Dados.salvarConta(c.id, { pago_em: c.pago_em ? null : hoje() })); };
+  for (const b of main.querySelectorAll("[data-editar]"))
+    b.onclick = () => { formConta(main, achar(b.dataset.editar)); window.scrollTo(0, 0); };
+  for (const b of main.querySelectorAll("[data-excluir]"))
+    b.onclick = () => { const c = achar(b.dataset.excluir);
+      if (confirm(`Excluir "${c.descricao}" de ${dataBR(c.vencimento)}? Não dá para desfazer.`)) gravarConta(() => Dados.excluirConta(c.id)); };
+}
+
+function telaCaixa(main) {
+  if (!db.contas) return semContas(main);
+  const { ano, mes } = filtro;
+  const vendas = db.vendas.filter(v => !v.cancelada && v.data.startsWith(`${ano}-`));
+  const pagas = db.contas.filter(c => daNatureza(c) && c.pago_em?.startsWith(`${ano}-`));
+  const recebido = v => totalVenda(v) - Number(v.taxa_valor || 0);
+  const entradas = Array(12).fill(0), saidas = Array(12).fill(0);
+  for (const v of vendas) entradas[v.data.slice(5, 7) - 1] += recebido(v);
+  for (const c of pagas) saidas[c.pago_em.slice(5, 7) - 1] += Number(c.valor);
+  const i = mes - 1, maximo = Math.max(1, ...entradas, ...saidas);
+  const mm = `${ano}-${String(mes).padStart(2, "0")}`;
+  const extrato = [
+    ...vendas.filter(v => v.data.startsWith(mm)).map(v => ({ data: v.data, nome: v.cliente_nome, valor: recebido(v) })),
+    ...pagas.filter(c => c.pago_em.startsWith(mm)).map(c => ({ data: c.pago_em, nome: c.descricao, valor: -Number(c.valor) })),
+  ].sort((a, b) => b.data.localeCompare(a.data));
+  const anos = Object.fromEntries([...new Set([...db.vendas.map(v => v.data.slice(0, 4)), String(ano)])].sort().map(a => [a, a]));
+
+  main.innerHTML = `<div class="topo"><h1>Caixa</h1><div class="filtros">
+      ${seletor("natureza", "Saídas de", NATUREZAS, filtro.natureza)}
+      ${seletor("mes", "Mês", Object.fromEntries(MESES.map((n, k) => [k + 1, n])), mes)}
+      ${seletor("ano", "Ano", anos, ano)}</div></div>
+    <p class="aviso">O saldo considera só o que está lançado em Contas. Compra de mercadoria que não for lançada lá não aparece aqui.</p>
+    ${ano < 2026 ? `<p class="aviso">As contas trazidas da planilha começam em 2026. Antes disso o saldo mostra só as vendas.</p>` : ""}
+    <div class="grade">
+      <div class="cartao"><small>Entrou em ${MESES[i]}</small><strong>${reais(entradas[i])}</strong><em>vendas, já sem a taxa do cartão</em></div>
+      <div class="cartao"><small>Saiu em ${MESES[i]}</small><strong>${reais(saidas[i])}</strong><em>contas pagas: ${NATUREZAS[filtro.natureza].toLowerCase()}</em></div>
+      <div class="cartao"><small>Saldo de ${MESES[i]}</small><strong>${reais(entradas[i] - saidas[i])}</strong><em>${entradas[i] >= saidas[i] ? "▲ sobrou" : "▼ faltou"}</em></div>
+    </div>
+    <div class="cartao" style="margin-bottom:12px"><h2>Entradas e saídas em ${ano}</h2>
+      <div class="legenda"><span><i style="background:var(--serie2)"></i>Entradas</span><span><i style="background:var(--serie1)"></i>Saídas</span></div>
+      <div class="colunas">${MESES.map((n, k) => `<div class="mes" tabindex="0" data-dica="${n}: entrou ${reais(entradas[k])}, saiu ${reais(saidas[k])}, saldo ${reais(entradas[k] - saidas[k])}">
+        <span style="background:var(--serie2);height:${Math.max(0, entradas[k] / maximo * 100)}%"></span>
+        <span style="background:var(--serie1);height:${saidas[k] / maximo * 100}%"></span></div>`).join("")}</div>
+      <div class="rotulos">${MESES.map(n => `<span>${n}</span>`).join("")}</div>
+      <p class="dica" aria-live="polite">Toque em um mês para ver os valores.</p>
+      <details><summary>Ver em tabela</summary><table><tr><th>Mês</th><th class="n">Entradas</th><th class="n">Saídas</th><th class="n">Saldo</th></tr>
+        ${MESES.map((n, k) => `<tr><td>${n}</td><td class="n">${reais(entradas[k])}</td><td class="n">${reais(saidas[k])}</td><td class="n">${reais(entradas[k] - saidas[k])}</td></tr>`).join("")}</table></details>
+    </div>
+    <div class="grade">
+      <div class="cartao"><h2>Para onde foi em ${MESES[i]}</h2>${ranking(pagas.filter(c => c.pago_em.startsWith(mm)), c => c.categoria, c => c.valor, 8)}</div>
+      <div class="cartao rolagem"><h2>Extrato de ${MESES[i]}</h2><table>${extrato.slice(0, 80).map(x => `<tr><td>${dataBR(x.data).slice(0, 5)}</td><td>${esc(x.nome)}</td><td class="n">${x.valor < 0 ? "− " : "+ "}${reais(Math.abs(x.valor))}</td></tr>`).join("") || "<tr><td>Sem movimento.</td></tr>"}</table>
+        ${extrato.length > 80 ? `<p><small>Mostrando 80 de ${extrato.length} lançamentos.</small></p>` : ""}</div>
+    </div>`;
+
+  for (const s of main.querySelectorAll(".topo select"))
+    s.onchange = () => { filtro[s.id] = s.id === "natureza" ? s.value : Number(s.value); desenhar(); };
+  for (const m of main.querySelectorAll(".mes"))
+    m.onmouseenter = m.onfocus = m.onclick = () => { main.querySelector(".dica").textContent = m.dataset.dica; };
 }
 
 async function iniciar() {
