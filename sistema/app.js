@@ -10,8 +10,7 @@ const numero = s => Number(String(s).replace(",", ".")) || 0;
 const chaveProduto = p => [p.nome, p.tamanho, p.tipo].filter(Boolean).join(" · ");
 
 let db = null;
-let rascunho = null; // venda sendo corrigida
-const filtro = { ano: Number(hoje().slice(0, 4)), mes: Number(hoje().slice(5, 7)), busca: "", buscaCliente: "", buscaProduto: "" };
+const filtro = { anoVenda: Number(hoje().slice(0, 4)), mesVenda: Number(hoje().slice(5, 7)), ano: Number(hoje().slice(0, 4)), mes: Number(hoje().slice(5, 7)), busca: "", buscaCliente: "", buscaProduto: "" };
 
 function avisar(texto) {
   document.getElementById("toast")?.remove();
@@ -20,6 +19,37 @@ function avisar(texto) {
   document.body.append(t);
   setTimeout(() => t.remove(), 3500);
 }
+
+// Janela de cadastro. `aoSalvar` grava; se der erro, a janela fica aberta com a mensagem.
+function abrirJanela(titulo, corpo, aoSalvar, rotulo = "Salvar") {
+  const janela = document.createElement("dialog");
+  janela.innerHTML = `<form class="form">
+    <div class="cabeca"><h2>${esc(titulo)}</h2><button type="button" class="leve fechar" aria-label="Fechar">✕</button></div>
+    ${corpo}
+    <p role="alert" class="atraso"></p>
+    <div class="rodape"><button type="button" class="fechar">Cancelar</button><button class="principal">${rotulo}</button></div></form>`;
+  document.body.append(janela);
+  const form = janela.querySelector("form");
+  const fechar = () => { janela.close(); janela.remove(); };
+  for (const b of janela.querySelectorAll(".fechar")) b.onclick = fechar;
+  janela.onclose = () => janela.remove();
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const botao = form.querySelector(".principal");
+    botao.disabled = true;
+    let depois;
+    try { depois = await aoSalvar(form); }
+    catch (erro) { botao.disabled = false; form.querySelector("[role=alert]").textContent = `Não salvou: ${erro.message}`; return; }
+    fechar();
+    try { db = await Dados.carregar(); if (typeof depois === "function") depois(); desenhar(); }
+    catch (erro) { avisar(`Salvou, mas não atualizou a tela. Recarregue a página. ${erro.message}`); }
+  };
+  janela.showModal();
+  return form;
+}
+const campo = (rotulo, nome, valor = "", extra = "") => `<label>${rotulo}<input name="${nome}" value="${esc(valor)}" ${extra}></label>`;
+const dados = form => Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, v.trim()]));
+const confirmar = (titulo, texto, rotulo, acao) => abrirJanela(titulo, `<p>${esc(texto)}</p>`, acao, rotulo);
 
 function telaLogin(erro = "") {
   app.innerHTML = `<div class="login"><form>
@@ -35,7 +65,7 @@ function telaLogin(erro = "") {
   };
 }
 
-const PAGINAS = { painel: "Painel", venda: "Nova venda", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos" };
+const PAGINAS = { painel: "Painel", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos" };
 
 function desenhar() {
   const pagina = PAGINAS[location.hash.slice(1)] ? location.hash.slice(1) : "painel";
@@ -45,7 +75,7 @@ function desenhar() {
   const sair = app.querySelector("#sair");
   if (sair) sair.onclick = async () => { await Dados.sair(); db = null; telaLogin(); };
   const main = app.querySelector("main");
-  ({ painel, venda: novaVenda, vendas: listaVendas, contas: listaContas, caixa: telaCaixa, metas: telaMetas, prospeccao: telaProspeccao, clientes: listaClientes, produtos: listaProdutos })[pagina](main);
+  ({ painel, vendas: listaVendas, contas: listaContas, caixa: telaCaixa, metas: telaMetas, prospeccao: telaProspeccao, clientes: listaClientes, produtos: listaProdutos })[pagina](main);
   if (Dados.demo) main.insertAdjacentHTML("afterbegin", `<p class="aviso">Modo demonstração: dados da planilha, neste computador. Nada é gravado.</p>`);
 }
 
@@ -106,7 +136,7 @@ function painel(main) {
 
   main.querySelector("#mes").onchange = e => { filtro.mes = Number(e.target.value); desenhar(); };
   main.querySelector("#ano").onchange = e => { filtro.ano = Number(e.target.value); desenhar(); };
-  main.querySelector("#nova").onclick = () => { location.hash = "venda"; };
+  main.querySelector("#nova").onclick = () => formVenda();
   for (const m of main.querySelectorAll(".mes"))
     m.onmouseenter = m.onfocus = m.onclick = () => { main.querySelector(".dica").textContent = m.dataset.dica; };
 }
@@ -128,17 +158,15 @@ function telaImportar(main) {
 }
 
 /* ---------- nova venda ---------- */
-function novaVenda(main) {
-  const origem = rascunho;
+function formVenda(origem) {
   const produtos = db.produtos.filter(p => p.ativo);
   const formas = ["Pix", "Dinheiro", "Cartão de Débito", "Cartão de Crédito", "Boleto", "Cortesia"];
   const bandeiras = [...new Set(db.taxas.filter(t => t.forma.startsWith("Cartão")).map(t => t.bandeira).filter(Boolean))];
   const opcoes = (lista, atual) => lista.map(x => `<option ${x === atual ? "selected" : ""}>${esc(x)}</option>`).join("");
 
-  main.innerHTML = `<div class="topo"><h1>${origem ? "Corrigir venda" : "Nova venda"}</h1></div>
-    <form class="cartao form">
+  const corpo = `
       <div class="duas">
-        <label>Cliente<input name="cliente" list="clientes" required autocomplete="off" value="${esc(origem?.cliente_nome)}"></label>
+        <label>Cliente (nome ou código)<input name="cliente" list="clientes" required autocomplete="off" value="${esc(origem?.cliente_nome)}"></label>
         <label>Data<input name="data" type="date" required value="${origem?.data || hoje()}"></label>
       </div>
       <datalist id="clientes">${db.clientes.map(c => `<option value="${esc(c.nome)}" label="${esc(c.codigo || "")}">`).join("")}</datalist>
@@ -150,11 +178,26 @@ function novaVenda(main) {
         <label>Bandeira<select name="bandeira"><option value="">—</option>${opcoes(bandeiras, origem?.bandeira)}</select></label>
         <label>Frete (Uber/99)<input name="frete" inputmode="decimal" value="${origem?.frete || ""}"></label>
       </div>
-      <div class="total"><span id="taxa"></span><strong id="total" aria-live="polite"></strong></div>
-      <button class="principal">Salvar venda</button>
-    </form>`;
+      <div class="total"><span id="taxa"></span><strong id="total" aria-live="polite"></strong></div>`;
 
-  const form = main.querySelector("form");
+  const form = abrirJanela(origem ? "Corrigir venda" : "Nova venda", corpo, async form => {
+    const lista = lerItens();
+    const data = form.data.value;
+    await Dados.salvarVenda({
+      data, cliente: form.cliente.value.trim(), forma: form.forma.value,
+      bandeira: form.bandeira.value || null, frete: numero(form.frete.value),
+      taxa_valor: Math.round(soma(lista, i => i.total) * taxa() * 100) / 100, itens: lista,
+    });
+    if (origem) await Dados.cancelarVenda(origem.id);
+    return () => {
+      // Mostra o período da venda salva, para ela não sumir atrás do filtro.
+      filtro.anoVenda = Number(data.slice(0, 4));
+      filtro.mesVenda = Number(data.slice(5, 7));
+      location.hash = "vendas";
+      avisar("Venda salva.");
+    };
+  }, "Salvar venda");
+  const main = form;
   const itens = main.querySelector("#itens");
   const taxa = () => {
     const forma = form.forma.value;
@@ -193,32 +236,17 @@ function novaVenda(main) {
   (origem?.itens || [{}]).forEach(linha);
   somar();
   form.oninput = somar;
-  main.querySelector("#mais").onclick = () => { linha(); itens.lastChild.querySelector("input").focus(); };
-
-  form.onsubmit = async e => {
-    e.preventDefault();
-    const botao = form.querySelector(".principal");
-    botao.disabled = true;
-    const lista = lerItens();
-    try {
-      await Dados.salvarVenda({
-        data: form.data.value, cliente: form.cliente.value.trim(), forma: form.forma.value,
-        bandeira: form.bandeira.value || null, frete: numero(form.frete.value),
-        taxa_valor: Math.round(soma(lista, i => i.total) * taxa() * 100) / 100, itens: lista,
-      });
-      if (origem) await Dados.cancelarVenda(origem.id);
-      rascunho = null;
-      db = await Dados.carregar();
-      location.hash = "vendas";
-      avisar("Venda salva.");
-    } catch (erro) { botao.disabled = false; avisar(`Não salvou: ${erro.message}`); }
+  form.cliente.onchange = () => {
+    const c = db.clientes.find(x => x.codigo && x.codigo.toLowerCase() === form.cliente.value.trim().toLowerCase() && x.codigo !== "APS00000");
+    if (c) form.cliente.value = c.nome;
   };
+  main.querySelector("#mais").onclick = () => { linha(); itens.lastChild.querySelector("input").focus(); };
 }
 
 /* ---------- listas ---------- */
-function comBusca(main, titulo, chave, montar, extra = "") {
+function comBusca(main, titulo, chave, montar, extra = "", dica = "Buscar") {
   main.innerHTML = `<div class="topo"><h1>${titulo}</h1><div class="filtros">
-    <input type="search" placeholder="Buscar" aria-label="Buscar" value="${esc(filtro[chave])}">${extra}</div></div>
+    <input type="search" placeholder="${dica}" aria-label="${dica}" value="${esc(filtro[chave])}">${extra}</div></div>
     <div class="cartao rolagem"></div>`;
   const area = main.querySelector(".rolagem");
   const busca = main.querySelector("input[type=search]");
@@ -227,25 +255,35 @@ function comBusca(main, titulo, chave, montar, extra = "") {
 }
 
 function listaVendas(main) {
+  const codigos = new Map(db.clientes.map(c => [c.id, c.codigo || ""]));
+  const anos = [...new Set([...db.vendas.map(v => Number(v.data.slice(0, 4))), filtro.anoVenda || Number(hoje().slice(0, 4))])].sort();
+  const periodo = () => `${filtro.anoVenda || "\\d{4}"}-${filtro.mesVenda ? String(filtro.mesVenda).padStart(2, "0") : "\\d{2}"}`;
   comBusca(main, "Vendas", "busca", (area, termo) => {
+    const noPeriodo = new RegExp(`^${periodo()}-`);
     const lista = db.vendas
-      .filter(v => !termo || `${v.cliente_nome} ${dataBR(v.data)} ${v.itens.map(i => i.produto_nome).join(" ")}`.toLowerCase().includes(termo))
+      .filter(v => noPeriodo.test(v.data))
+      .filter(v => !termo || `${v.cliente_nome} ${codigos.get(v.cliente_id)} ${dataBR(v.data)} ${v.itens.map(i => i.produto_nome).join(" ")}`.toLowerCase().includes(termo))
       .sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id);
-    area.innerHTML = `<table><tr><th>Data</th><th>Cliente e produtos</th><th class="n">Total</th><th></th></tr>
+    const validas = lista.filter(v => !v.cancelada);
+    area.innerHTML = `<p><small>${validas.length} venda(s), total de <b>${reais(soma(validas, totalVenda))}</b></small></p>
+      <table><tr><th>Data</th><th>Cliente e produtos</th><th class="n">Total</th><th></th></tr>
       ${lista.slice(0, 100).map(v => `<tr class="${v.cancelada ? "cancelada" : ""}"><td>${dataBR(v.data)}</td>
         <td><b>${esc(v.cliente_nome)}</b><br><small>${v.itens.map(i => esc(`${Number(i.quantidade)}× ${i.produto_nome} ${i.tamanho}`)).join(", ")}</small></td>
         <td class="n">${reais(totalVenda(v))}<br><small>${esc(v.forma_pagamento)}</small></td>
-        <td class="n">${v.cancelada ? "" : `<button class="leve" data-corrigir="${v.id}">Corrigir</button><button class="leve" data-cancelar="${v.id}">Cancelar</button>`}</td></tr>`).join("")}
+        <td class="n">${v.cancelada ? "" : `<button class="leve" data-corrigir="${v.id}">Corrigir</button><button class="leve" data-cancelar="${v.id}">Cancelar</button>`}</td></tr>`).join("")
+        || `<tr><td colspan="4">Nenhuma venda neste período.</td></tr>`}
       </table>${lista.length > 100 ? `<p><small>Mostrando as 100 mais recentes de ${lista.length}. Use a busca.</small></p>` : ""}`;
     for (const b of area.querySelectorAll("[data-corrigir]"))
-      b.onclick = () => { rascunho = db.vendas.find(v => v.id === Number(b.dataset.corrigir)); location.hash = "venda"; };
+      b.onclick = () => formVenda(db.vendas.find(v => v.id === Number(b.dataset.corrigir)));
     for (const b of area.querySelectorAll("[data-cancelar]"))
-      b.onclick = async () => {
-        if (!confirm("Cancelar esta venda? Ela sai dos totais.")) return;
-        try { await Dados.cancelarVenda(Number(b.dataset.cancelar)); db = await Dados.carregar(); desenhar(); }
-        catch (erro) { avisar(`Não cancelou: ${erro.message}`); }
-      };
-  });
+      b.onclick = () => confirmar("Cancelar venda", "Cancelar esta venda? Ela sai dos totais.", "Cancelar venda",
+        () => Dados.cancelarVenda(Number(b.dataset.cancelar)));
+  }, `${seletor("mesVenda", "Mês", [[0, "Todos os meses"], ...MESES.map((n, i) => [i + 1, n])], filtro.mesVenda)}
+      ${seletor("anoVenda", "Ano", [[0, "Todos os anos"], ...anos.map(a => [a, a])], filtro.anoVenda)}
+      <button class="principal" id="nova">+ Nova venda</button>`, "Cliente, código ou produto");
+  for (const s of main.querySelectorAll(".topo select"))
+    s.onchange = () => { filtro[s.id] = Number(s.value); desenhar(); };
+  main.querySelector("#nova").onclick = () => formVenda();
 }
 
 function listaClientes(main) {
@@ -264,30 +302,23 @@ function listaClientes(main) {
         <td class="n"><button class="leve" data-id="${c.id}">Editar</button></td></tr>`; }).join("")}</table>
       ${lista.length > 100 ? `<p><small>Mostrando 100 de ${lista.length}. Use a busca.</small></p>` : ""}`;
     for (const b of area.querySelectorAll("[data-id]"))
-      b.onclick = async () => {
-        const c = db.clientes.find(x => x.id === Number(b.dataset.id));
-        const nome = prompt("Nome do cliente", c.nome);
-        if (!nome?.trim()) return;
-        const contato = prompt("Telefone ou contato", c.contato || "");
-        try { await Dados.salvarCliente({ ...c, nome: nome.trim(), contato: contato ?? c.contato }); db = await Dados.carregar(); desenhar(); }
-        catch (erro) { avisar(`Não salvou: ${erro.message}`); }
-      };
-  }, `<button class="principal" id="novo-cliente">+ Cliente</button>`);
-  main.querySelector("#novo-cliente").onclick = async () => {
-    const nome = prompt("Nome do novo cliente")?.trim();
-    if (!nome) return;
-    const igual = db.clientes.find(c => c.nome.toLowerCase() === nome.toLowerCase());
-    if (igual) return avisar(`Já existe: ${igual.nome}, código ${igual.codigo || "sem código"}.`);
-    const contato = prompt("Telefone ou contato (pode deixar em branco)", "");
-    if (contato === null) return;
-    try {
-      const novo = await Dados.salvarCliente({ nome, contato: contato.trim() || null });
-      db = await Dados.carregar();
-      filtro.buscaCliente = novo.codigo || nome;
-      desenhar();
-      avisar(`Cliente cadastrado com o código ${novo.codigo}.`);
-    } catch (erro) { avisar(`Não salvou: ${erro.message}`); }
-  };
+      b.onclick = () => formCliente(db.clientes.find(x => x.id === Number(b.dataset.id)));
+  }, `<button class="principal" id="novo-cliente">+ Cliente</button>`, "Buscar por nome ou código");
+  main.querySelector("#novo-cliente").onclick = () => formCliente();
+}
+
+function formCliente(c) {
+  abrirJanela(c ? `Editar cliente ${c.codigo || ""}` : "Novo cliente",
+    `${c ? "" : "<p><small>O código é gerado automaticamente.</small></p>"}
+     ${campo("Nome", "nome", c?.nome, "required")}${campo("Telefone ou contato", "contato", c?.contato)}`,
+    async form => {
+      const d = dados(form);
+      if (!d.nome) throw new Error("preencha o nome");
+      const igual = db.clientes.find(x => x.id !== c?.id && x.nome.toLowerCase() === d.nome.toLowerCase());
+      if (!c && igual) throw new Error(`já existe ${igual.nome}, código ${igual.codigo || "sem código"}`);
+      const novo = await Dados.salvarCliente({ ...c, nome: d.nome, contato: d.contato || null });
+      if (!c) return () => { filtro.buscaCliente = novo.codigo || d.nome; avisar(`Cliente cadastrado com o código ${novo.codigo}.`); };
+    });
 }
 
 function listaProdutos(main) {
@@ -298,32 +329,33 @@ function listaProdutos(main) {
       ${lista.map(p => `<tr><td>${esc(p.nome)}${p.ativo ? "" : " <small>(inativo)</small>"}</td><td>${esc(p.tamanho)}</td><td>${esc(p.tipo)}</td>
         <td class="n">${reais(Number(p.preco))}</td><td class="n">${p.custo == null ? "—" : reais(Number(p.custo))}</td>
         <td class="n">${p.custo == null || !Number(p.preco) ? "—" : `${Math.round((1 - p.custo / p.preco) * 100)}%`}</td>
-        <td class="n"><button class="leve" data-preco="${p.id}">Preço</button><button class="leve" data-custo="${p.id}">Custo</button>
+        <td class="n"><button class="leve" data-editar="${p.id}">Editar</button>
         <button class="leve" data-ativo="${p.id}">${p.ativo ? "Desativar" : "Ativar"}</button></td></tr>`).join("")}</table>`;
-    const gravar = async p => {
-      try { await Dados.salvarProduto(p); db = await Dados.carregar(); desenhar(); }
-      catch (erro) { avisar(`Não salvou: ${erro.message}`); }
-    };
     const achar = id => db.produtos.find(x => x.id === Number(id));
-    for (const b of area.querySelectorAll("[data-preco]"))
-      b.onclick = () => { const p = achar(b.dataset.preco); const n = prompt(`Novo preço de ${chaveProduto(p)}`, p.preco);
-        if (n !== null) gravar({ id: p.id, nome: p.nome, tipo: p.tipo, tamanho: p.tamanho, ativo: p.ativo, preco: numero(n) }); };
-    for (const b of area.querySelectorAll("[data-custo]"))
-      b.onclick = () => { const p = achar(b.dataset.custo); const n = prompt(`Custo de uma unidade de ${chaveProduto(p)}`, p.custo ?? "");
-        if (n !== null && n.trim()) gravar({ id: p.id, nome: p.nome, tipo: p.tipo, tamanho: p.tamanho, ativo: p.ativo, preco: p.preco, custo: numero(n) }); };
+    for (const b of area.querySelectorAll("[data-editar]"))
+      b.onclick = () => formProduto(achar(b.dataset.editar));
     for (const b of area.querySelectorAll("[data-ativo]"))
-      b.onclick = () => { const p = achar(b.dataset.ativo);
-        gravar({ id: p.id, nome: p.nome, tipo: p.tipo, tamanho: p.tamanho, preco: p.preco, ativo: !p.ativo }); };
+      b.onclick = async () => {
+        const p = achar(b.dataset.ativo);
+        try { await Dados.salvarProduto({ id: p.id, ativo: !p.ativo }); db = await Dados.carregar(); desenhar(); }
+        catch (erro) { avisar(`Não salvou: ${erro.message}`); }
+      };
   }, `<button class="principal" id="novo">+ Produto</button>`);
-  main.querySelector("#novo").onclick = async () => {
-    const nome = prompt("Nome do produto")?.trim();
-    if (!nome) return;
-    const tamanho = prompt("Tamanho (ex.: 5L)", "") || "";
-    const tipo = prompt("Tipo (ex.: Caixa, Pote, Copo)", "") || "";
-    const preco = numero(prompt("Preço", "") || 0);
-    try { await Dados.salvarProduto({ nome, tamanho, tipo, preco, ativo: true }); db = await Dados.carregar(); desenhar(); }
-    catch (erro) { avisar(`Não salvou: ${erro.message}`); }
-  };
+  main.querySelector("#novo").onclick = () => formProduto();
+}
+
+function formProduto(p) {
+  // O custo só entra quando a coluna existe (fase 3).
+  abrirJanela(p ? "Editar produto" : "Novo produto",
+    `${p ? `<p><b>${esc(chaveProduto(p))}</b></p>` : `${campo("Nome do produto", "nome", "", "required")}
+       <div class="duas">${campo("Tamanho (ex.: 5L)", "tamanho")}${campo("Tipo (ex.: Caixa, Pote, Copo)", "tipo")}</div>`}
+     <div class="duas">${campo("Preço de venda", "preco", p?.preco, 'inputmode="decimal" required')}
+       ${campo("Custo de uma unidade", "custo", p?.custo, 'inputmode="decimal"')}</div>`,
+    async form => {
+      const d = dados(form);
+      const valores = { preco: numero(d.preco), ...(d.custo ? { custo: numero(d.custo) } : p?.custo != null ? { custo: null } : {}) };
+      await Dados.salvarProduto(p ? { id: p.id, ...valores } : { nome: d.nome, tamanho: d.tamanho, tipo: d.tipo, ativo: true, ...valores });
+    });
 }
 
 /* ---------- financeiro ---------- */
@@ -332,7 +364,7 @@ filtro.natureza = "PJ";
 filtro.situacao = "abertas";
 const situacao = c => c.pago_em ? "Paga" : c.vencimento < hoje() ? "Atrasada" : "A vencer";
 const daNatureza = c => !filtro.natureza || c.natureza === filtro.natureza;
-const seletor = (id, rotulo, opcoes, atual) => `<select id="${id}" aria-label="${rotulo}">${Object.entries(opcoes)
+const seletor = (id, rotulo, opcoes, atual) => `<select id="${id}" aria-label="${rotulo}">${(Array.isArray(opcoes) ? opcoes : Object.entries(opcoes))
   .map(([v, n]) => `<option value="${v}" ${String(v) === String(atual) ? "selected" : ""}>${n}</option>`).join("")}</select>`;
 const semContas = main => { main.innerHTML = `<div class="cartao"><h2>Falta criar a tabela de contas</h2><p>Rode o código da fase 2 no Supabase e recarregue a página.</p></div>`; };
 
@@ -347,35 +379,28 @@ function somarMeses(data, n) {
   return new Date(a, m - 1 + n, Math.min(d, ultimo)).toLocaleDateString("sv-SE");
 }
 
-function formConta(main, conta) {
+function formConta(conta) {
   const categorias = [...new Set(db.contas.map(c => c.categoria))].sort();
-  const caixa = main.querySelector("#form-conta");
-  caixa.innerHTML = `<form class="cartao form" style="margin-bottom:12px"><h2>${conta ? "Editar conta" : "Nova conta"}</h2>
+  abrirJanela(conta ? "Editar conta" : "Nova conta", `
     <div class="duas">
-      <label>Descrição<input name="descricao" required value="${esc(conta?.descricao)}"></label>
-      <label>Valor<input name="valor" inputmode="decimal" required value="${conta?.valor ?? ""}"></label>
-      <label>Vencimento<input name="vencimento" type="date" required value="${conta?.vencimento || hoje()}"></label>
-      <label>Categoria<input name="categoria" list="categorias" value="${esc(conta?.categoria)}"></label>
+      ${campo("Descrição", "descricao", conta?.descricao, "required")}
+      ${campo("Valor", "valor", conta?.valor, 'inputmode="decimal" required')}
+      ${campo("Vencimento", "vencimento", conta?.vencimento || hoje(), 'type="date" required')}
+      ${campo("Categoria", "categoria", conta?.categoria, 'list="categorias"')}
       <label>De quem é<select name="natureza"><option value="PJ">Empresa</option><option value="PF" ${conta?.natureza === "PF" ? "selected" : ""}>Pessoal</option></select></label>
       <label>Tipo<select name="criterio"><option>Variável</option><option ${conta?.criterio === "Fixa" ? "selected" : ""}>Fixa</option></select></label>
-      ${conta ? "" : `<label>Repetir por quantos meses<input name="meses" type="number" min="1" max="60" value="1"></label>
+      ${conta ? "" : `${campo("Repetir por quantos meses", "meses", 1, 'type="number" min="1" max="60"')}
       <label>Já está paga?<select name="paga"><option value="">Não</option><option value="1">Sim, paguei hoje</option></select></label>`}
     </div>
-    <datalist id="categorias">${categorias.map(c => `<option value="${esc(c)}">`).join("")}</datalist>
-    <div class="filtros"><button class="principal">Salvar</button><button type="button" id="fechar">Fechar</button></div></form>`;
-  const form = caixa.querySelector("form");
-  caixa.querySelector("#fechar").onclick = () => { caixa.innerHTML = ""; };
-  form.onsubmit = e => {
-    e.preventDefault();
-    const f = Object.fromEntries(new FormData(form));
-    const base = { descricao: f.descricao.trim(), categoria: f.categoria.trim() || "Outros", natureza: f.natureza,
-      criterio: f.criterio, valor: numero(f.valor), vencimento: f.vencimento };
-    form.querySelector(".principal").disabled = true;
-    gravarConta(() => conta ? Dados.salvarConta(conta.id, base)
-      : Dados.incluirContas(Array.from({ length: Number(f.meses) || 1 }, (_, i) =>
-        ({ ...base, vencimento: somarMeses(base.vencimento, i), pago_em: f.paga && !i ? hoje() : null }))));
-  };
-  form.descricao.focus();
+    <datalist id="categorias">${categorias.map(c => `<option value="${esc(c)}">`).join("")}</datalist>`,
+    async form => {
+      const f = dados(form);
+      const base = { descricao: f.descricao, categoria: f.categoria || "Outros", natureza: f.natureza,
+        criterio: f.criterio, valor: numero(f.valor), vencimento: f.vencimento };
+      if (conta) await Dados.salvarConta(conta.id, base);
+      else await Dados.incluirContas(Array.from({ length: Number(f.meses) || 1 }, (_, i) =>
+        ({ ...base, vencimento: somarMeses(base.vencimento, i), pago_em: f.paga && !i ? hoje() : null })));
+    });
 }
 
 function listaContas(main) {
@@ -394,7 +419,6 @@ function listaContas(main) {
       ${seletor("mes", "Mês", Object.fromEntries(MESES.map((n, i) => [i + 1, n])), filtro.mes)}
       ${seletor("ano", "Ano", anos, filtro.ano)}
       <button class="principal" id="nova">+ Conta</button></div></div>
-    <div id="form-conta"></div>
     <div class="grade">
       <div class="cartao"><small>Atrasadas</small><strong>${reais(soma(atrasadas, c => c.valor))}</strong><em>${atrasadas.length} conta(s)</em></div>
       <div class="cartao"><small>A vencer em ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(doMes.filter(c => situacao(c) === "A vencer"), c => c.valor))}</strong></div>
@@ -410,17 +434,17 @@ function listaContas(main) {
 
   for (const s of main.querySelectorAll(".topo select"))
     s.onchange = () => { filtro[s.id] = ["mes", "ano"].includes(s.id) ? Number(s.value) : s.value; desenhar(); };
-  main.querySelector("#nova").onclick = () => formConta(main);
+  main.querySelector("#nova").onclick = () => formConta();
   const arquivo = main.querySelector("#arquivo");
   if (arquivo) arquivo.onchange = e => gravarConta(async () => Dados.importarContas(JSON.parse(await e.target.files[0].text()).contas));
   const achar = id => db.contas.find(c => c.id === Number(id));
   for (const b of main.querySelectorAll("[data-pagar]"))
     b.onclick = () => { const c = achar(b.dataset.pagar); gravarConta(() => Dados.salvarConta(c.id, { pago_em: c.pago_em ? null : hoje() })); };
   for (const b of main.querySelectorAll("[data-editar]"))
-    b.onclick = () => { formConta(main, achar(b.dataset.editar)); window.scrollTo(0, 0); };
+    b.onclick = () => formConta(achar(b.dataset.editar));
   for (const b of main.querySelectorAll("[data-excluir]"))
     b.onclick = () => { const c = achar(b.dataset.excluir);
-      if (confirm(`Excluir "${c.descricao}" de ${dataBR(c.vencimento)}? Não dá para desfazer.`)) gravarConta(() => Dados.excluirConta(c.id)); };
+      confirmar("Excluir conta", `Excluir "${c.descricao}" de ${dataBR(c.vencimento)}? Não dá para desfazer.`, "Excluir", () => Dados.excluirConta(c.id)); };
 }
 
 function telaCaixa(main) {
@@ -483,5 +507,5 @@ async function iniciar() {
   } catch (erro) { app.innerHTML = `<main><p role="alert">Não foi possível carregar: ${esc(erro.message)}</p></main>`; }
 }
 
-window.onhashchange = () => { if (location.hash !== "#venda") rascunho = null; if (db) desenhar(); };
+window.onhashchange = () => { for (const j of document.querySelectorAll("dialog")) { j.close(); j.remove(); } if (db) desenhar(); };
 iniciar();

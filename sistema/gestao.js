@@ -89,8 +89,8 @@ function telaMetas(main) {
   for (const b of main.querySelectorAll("[data-meta]"))
     b.onclick = () => {
       const mes = Number(b.dataset.meta);
-      const n = prompt(`Meta de ${MESES[mes - 1]}/${ano} (R$)`, meta(mes) || Math.round(projecao[mes - 1]));
-      if (n !== null) gravarGestao(() => Dados.salvarMetas([{ ano, mes, valor: numero(n) }]));
+      abrirJanela(`Meta de ${MESES[mes - 1]}/${ano}`, campo("Valor (R$)", "valor", meta(mes) || Math.round(projecao[mes - 1]), 'inputmode="decimal" required'),
+        form => Dados.salvarMetas([{ ano, mes, valor: numero(dados(form).valor) }]));
     };
   for (const m of main.querySelectorAll(".mes"))
     m.onmouseenter = m.onfocus = m.onclick = () => { main.querySelector(".dica").textContent = m.dataset.dica; };
@@ -119,17 +119,19 @@ function telaProspeccao(main) {
     for (const b of area.querySelectorAll("[data-nota]"))
       b.onclick = () => {
         const p = db.prospectos.find(x => x.id === Number(b.dataset.nota));
-        const n = prompt(`Anotação sobre ${p.nome}`, p.observacao || "");
-        if (n !== null) gravarGestao(() => Dados.salvarProspecto(p.id, { observacao: n }));
+        abrirJanela(`Anotação sobre ${p.nome}`, `<label>Anotação<textarea name="observacao" rows="5">${esc(p.observacao)}</textarea></label>`,
+          form => Dados.salvarProspecto(p.id, { observacao: dados(form).observacao }));
       };
   }, `<select id="filtro-situacao" aria-label="Situação"><option value="">Todas</option>${SITUACOES.map(s => `<option ${s === filtro.situacaoProspecto ? "selected" : ""}>${s}</option>`).join("")}</select><button class="principal" id="novo-contato">+ Contato</button>`);
   if (!db.prospectos.length) { main.insertAdjacentHTML("beforeend", caixaImportacao); campoImportacao(main); }
   main.querySelector("#filtro-situacao").onchange = e => { filtro.situacaoProspecto = e.target.value; desenhar(); };
-  main.querySelector("#novo-contato").onclick = () => {
-    const nome = prompt("Nome do contato")?.trim();
-    if (!nome) return;
-    const telefone = prompt("Telefone com DDD", "") || null;
-    const bairro = prompt("Bairro e cidade", "") || null;
-    gravarGestao(() => Dados.salvarProspecto(null, { nome, telefone, bairro, situacao: "A contatar" }));
-  };
+  main.querySelector("#novo-contato").onclick = () => abrirJanela("Novo contato",
+    `${campo("Nome", "nome", "", "required")}${campo("Telefone com DDD", "telefone", "", 'type="tel"')}
+     ${campo("Endereço", "endereco")}<div class="duas">${campo("Bairro", "bairro")}${campo("Cidade", "cidade")}</div>`,
+    async form => {
+      const d = dados(form);
+      if (!d.nome) throw new Error("preencha o nome");
+      await Dados.salvarProspecto(null, { nome: d.nome, telefone: d.telefone || null, endereco: d.endereco || null,
+        bairro: d.bairro || null, cidade: d.cidade || null, situacao: "A contatar" });
+    });
 }
