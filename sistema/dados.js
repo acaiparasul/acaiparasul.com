@@ -1,0 +1,90 @@
+// Camada de dados. Com chave configurada usa o Supabase; sem chave, e só neste
+// computador, usa o arquivo da planilha em modo demonstração (nada é gravado).
+(() => {
+  const local = ["localhost", "127.0.0.1"].includes(location.hostname);
+  const demo = local && !window.CONFIG.chave;
+  const sb = window.CONFIG.chave ? window.supabase.createClient(window.CONFIG.url, window.CONFIG.chave) : null;
+
+  const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
+
+  async function tudo(tabela, colunas, ordem) {
+    const linhas = [];
+    for (let de = 0; ; de += 1000) {
+      const parte = ok(await sb.from(tabela).select(colunas).order(ordem).order("id").range(de, de + 999));
+      linhas.push(...parte);
+      if (parte.length < 1000) return linhas;
+    }
+  }
+
+  const real = {
+    demo: false,
+    async sessao() { return ok(await sb.auth.getSession()).session; },
+    async entrar(email, senha) { ok(await sb.auth.signInWithPassword({ email, password: senha })); },
+    async sair() { await sb.auth.signOut(); },
+    async carregar() {
+      const [vendas, clientes, produtos, taxas] = await Promise.all([
+        tudo("vendas", "*, itens_venda(*)", "data"),
+        tudo("clientes", "*", "nome"),
+        tudo("produtos", "*", "nome"),
+        tudo("taxas_pagamento", "*", "forma"),
+      ]);
+      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas };
+    },
+    async salvarVenda(v) { ok(await sb.rpc("salvar_venda", { v })); },
+    async cancelarVenda(id) { ok(await sb.from("vendas").update({ cancelada: true }).eq("id", id)); },
+    async salvarCliente(c) { ok(await sb.from("clientes").update({ nome: c.nome, contato: c.contato }).eq("id", c.id)); },
+    async salvarProduto(p) {
+      ok(p.id ? await sb.from("produtos").update(p).eq("id", p.id) : await sb.from("produtos").insert(p));
+    },
+    async importar(arquivo, progresso) {
+      ok(await sb.from("produtos").upsert(arquivo.produtos, { onConflict: "nome,tipo,tamanho", ignoreDuplicates: true }));
+      ok(await sb.from("taxas_pagamento").upsert(arquivo.taxas, { onConflict: "forma,bandeira", ignoreDuplicates: true }));
+      for (let i = 0; i < arquivo.vendas.length; i += 200) {
+        ok(await sb.rpc("importar_vendas", { lote: arquivo.vendas.slice(i, i + 200) }));
+        progresso(Math.min(i + 200, arquivo.vendas.length), arquivo.vendas.length);
+      }
+    },
+  };
+
+  let memoria;
+  const nova = (v, id, clientes) => {
+    let c = clientes.find(x => x.nome.toLowerCase() === v.cliente.toLowerCase());
+    if (!c) clientes.push(c = { id: clientes.length + 1, nome: v.cliente, contato: null });
+    return {
+      id, data: v.data, cliente_id: c.id, cliente_nome: v.cliente, forma_pagamento: v.forma,
+      bandeira: v.bandeira, frete: v.frete, taxa_valor: v.taxa_valor, cancelada: false,
+      itens: v.itens.map(i => ({ produto_nome: i.produto, tipo: i.tipo, tamanho: i.tamanho,
+        quantidade: i.quantidade, valor_unitario: i.unitario, valor_total: i.total })),
+    };
+  };
+
+  const exemplo = {
+    demo: true,
+    async sessao() { return true; },
+    async entrar() {},
+    async sair() {},
+    async carregar() {
+      if (memoria) return memoria;
+      const r = await fetch("../planilha/importacao.json");
+      if (!r.ok) throw new Error("Rode scripts/preparar_importacao.py primeiro.");
+      const a = await r.json();
+      const clientes = [];
+      memoria = {
+        clientes,
+        vendas: a.vendas.map((v, i) => nova(v, i + 1, clientes)),
+        produtos: a.produtos.map((p, i) => ({ id: i + 1, ativo: true, ...p })),
+        taxas: a.taxas,
+      };
+      return memoria;
+    },
+    async salvarVenda(v) { memoria.vendas.push(nova(v, memoria.vendas.length + 1, memoria.clientes)); },
+    async cancelarVenda(id) { memoria.vendas.find(v => v.id === id).cancelada = true; },
+    async salvarCliente(c) { Object.assign(memoria.clientes.find(x => x.id === c.id), c); },
+    async salvarProduto(p) {
+      if (p.id) Object.assign(memoria.produtos.find(x => x.id === p.id), p);
+      else memoria.produtos.push({ ...p, id: memoria.produtos.length + 1 });
+    },
+  };
+
+  window.Dados = demo ? exemplo : sb ? real : null;
+})();
