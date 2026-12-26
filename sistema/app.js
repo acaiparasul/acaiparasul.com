@@ -80,12 +80,12 @@ function desenhar() {
 }
 
 /* ---------- painel ---------- */
-function ranking(vendasOuItens, nome, valor, limite = 6) {
+function ranking(vendasOuItens, nome, valor, limite = 6, formato = reais) {
   const t = new Map();
   for (const x of vendasOuItens) t.set(nome(x), (t.get(nome(x)) || 0) + Number(valor(x) || 0));
   const lista = [...t].sort((a, b) => b[1] - a[1]).slice(0, limite);
   const maior = lista[0]?.[1] || 1;
-  return lista.map(([n, v]) => `<div class="barra"><span title="${esc(n)}">${esc(n)}</span><span>${reais(v)}</span>
+  return lista.map(([n, v]) => `<div class="barra"><span title="${esc(n)}">${esc(n)}</span><span>${formato(v)}</span>
     <div><i style="width:${Math.max(0, v / maior * 100)}%"></i></div></div>`).join("") || "<p>Sem vendas no período.</p>";
 }
 
@@ -128,8 +128,9 @@ function painel(main) {
       <details><summary>Ver em tabela</summary><table><tr><th>Mês</th><th class="n">${ano - 1}</th><th class="n">${ano}</th></tr>
         ${MESES.map((n, i) => `<tr><td>${n}</td><td class="n">${reais(antes[i])}</td><td class="n">${reais(atual[i])}</td></tr>`).join("")}</table></details>
     </div>
-    <div class="grade">
+    <div class="grade rankings">
       <div class="cartao"><h2>Top 10 produtos que mais venderam</h2><p class="sub">Em valor vendido, em ${ano}</p>${ranking(doAno(ano).flatMap(v => v.itens), i => [i.produto_nome, i.tamanho].filter(Boolean).join(" · "), i => i.valor_total, 10)}</div>
+      <div class="cartao"><h2>Top 10 produtos que mais saíram</h2><p class="sub">Em quantidade de unidades, em ${ano}</p>${ranking(doAno(ano).flatMap(v => v.itens), i => [i.produto_nome, i.tamanho].filter(Boolean).join(" · "), i => i.quantidade, 10, n => `${n.toLocaleString("pt-BR")} un.`)}</div>
       <div class="cartao"><h2>Top 10 clientes que mais compraram</h2><p class="sub">Em valor comprado, em ${ano}</p>${ranking(doAno(ano), v => v.cliente_nome, totalVenda, 10)}</div>
       <div class="cartao"><h2>Como os clientes mais pagaram</h2><p class="sub">Em valor, em ${ano}</p>${ranking(doAno(ano), v => v.forma_pagamento || "Não informado", totalVenda)}</div>
     </div>`;
