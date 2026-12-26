@@ -75,7 +75,7 @@
   const proximoCodigo = clientes => "C" + String(1 + Math.max(0, ...clientes.map(c => /^C\d{7}$/.test(c.codigo) ? Number(c.codigo.slice(1)) : 0))).padStart(7, "0");
   const nova = (v, id, clientes) => {
     let c = clientes.find(x => x.nome.toLowerCase() === v.cliente.toLowerCase());
-    if (!c) clientes.push(c = { id: clientes.length + 1, nome: v.cliente, contato: null, codigo: v.codigo && v.codigo !== "APS00000" ? v.codigo : proximoCodigo(clientes) });
+    if (!c) clientes.push(c = { id: clientes.length + 1, nome: v.cliente, contato: null, codigo: v.codigo || proximoCodigo(clientes) });
     return {
       id, data: v.data, cliente_id: c.id, cliente_nome: v.cliente, forma_pagamento: v.forma,
       bandeira: v.bandeira, frete: v.frete, taxa_valor: v.taxa_valor, cancelada: false,

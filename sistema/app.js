@@ -293,16 +293,34 @@ function listaClientes(main) {
     r.total += totalVenda(v); r.vezes++; if (v.data > r.ultima) r.ultima = v.data;
     resumo.set(v.cliente_id, r);
   }
+  let observador;
   comBusca(main, "Clientes", "buscaCliente", (area, termo) => {
+    observador?.disconnect();
     const lista = db.clientes.filter(c => `${c.nome} ${c.codigo || ""}`.toLowerCase().includes(termo))
-      .sort((a, b) => (resumo.get(b.id)?.total || 0) - (resumo.get(a.id)?.total || 0));
-    area.innerHTML = `<table><tr><th>Código</th><th>Cliente</th><th>Última compra</th><th class="n">Compras</th><th class="n">Total</th><th></th></tr>
-      ${lista.slice(0, 100).map(c => { const r = resumo.get(c.id); return `<tr><td>${esc(c.codigo || "—")}</td><td><b>${esc(c.nome)}</b><br><small>${esc(c.contato)}</small></td>
+      .sort((a, b) => !a.codigo - !b.codigo || (a.codigo || "").localeCompare(b.codigo || "") || a.nome.localeCompare(b.nome));
+    area.innerHTML = `<p><small>${lista.length} cliente(s)</small></p>
+      <table><thead><tr><th>Código</th><th>Cliente</th><th>Última compra</th><th class="n">Compras</th><th class="n">Total</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="fim"></div>`;
+    const corpo = area.querySelector("tbody"), fim = area.querySelector(".fim");
+    let mostrados = 0;
+    // Entram mais clientes quando a rolagem chega perto do fim.
+    const mais = () => {
+      corpo.insertAdjacentHTML("beforeend", lista.slice(mostrados, mostrados += 60).map(c => { const r = resumo.get(c.id); return `<tr><td>${esc(c.codigo || "—")}</td><td><b>${esc(c.nome)}</b><br><small>${esc(c.contato)}</small></td>
         <td>${r ? dataBR(r.ultima) : "—"}</td><td class="n">${r?.vezes || 0}</td><td class="n">${reais(r?.total)}</td>
-        <td class="n"><button class="leve" data-id="${c.id}">Editar</button></td></tr>`; }).join("")}</table>
-      ${lista.length > 100 ? `<p><small>Mostrando 100 de ${lista.length}. Use a busca.</small></p>` : ""}`;
-    for (const b of area.querySelectorAll("[data-id]"))
-      b.onclick = () => formCliente(db.clientes.find(x => x.id === Number(b.dataset.id)));
+        <td class="n"><button class="leve" data-id="${c.id}">Editar</button></td></tr>`; }).join(""));
+    };
+    mais();
+    observador = new IntersectionObserver(([e]) => {
+      if (!e.isIntersecting || mostrados >= lista.length) return;
+      mais();
+      // Observa de novo: se o fim continuar visível, carrega o próximo bloco.
+      observador.unobserve(fim); observador.observe(fim);
+    }, { rootMargin: "400px" });
+    observador.observe(fim);
+    corpo.onclick = e => {
+      const b = e.target.closest("[data-id]");
+      if (b) formCliente(db.clientes.find(x => x.id === Number(b.dataset.id)));
+    };
   }, `<button class="principal" id="novo-cliente">+ Cliente</button>`, "Buscar por nome ou código");
   main.querySelector("#novo-cliente").onclick = () => formCliente();
 }
