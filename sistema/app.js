@@ -490,12 +490,12 @@ function listaContas(main) {
 
   main.innerHTML = `<div class="topo"><h1>Contas</h1><div class="filtros">
       ${seletor("natureza", "De quem", NATUREZAS, filtro.natureza)}
-      ${seletor("situacao", "Mostrar", { mes: "Todas do mês", abertas: "Em aberto", pagas: "Pagas no mês", atrasadas: "Só atrasadas" }, filtro.situacao)}
+      ${seletor("situacao", "Mostrar", { mes: "Todas", abertas: "Em aberto", pagas: "Pagas" }, filtro.situacao)}
       ${seletor("mes", "Mês", Object.fromEntries(MESES.map((n, i) => [i + 1, n])), filtro.mes)}
       ${seletor("ano", "Ano", anos, filtro.ano)}
       <button class="principal" id="nova">+ Conta</button></div></div>
     <div class="grade">
-      <div class="cartao"><small>Atrasadas, de todos os meses</small><strong>${reais(soma(atrasadas, c => c.valor))}</strong><em>${atrasadas.length} conta(s). Para ver, escolha "Só atrasadas".</em></div>
+      <div class="cartao clicavel" id="ver-atrasadas" role="button" tabindex="0" aria-pressed="${filtro.situacao === "atrasadas"}"><small>Atrasadas, de todos os meses</small><strong>${reais(soma(atrasadas, c => c.valor))}</strong><em>${atrasadas.length} conta(s). Toque para ${filtro.situacao === "atrasadas" ? "voltar" : "ver"}.</em></div>
       <div class="cartao"><small>A vencer em ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(doMes.filter(c => situacao(c) === "A vencer"), c => c.valor))}</strong></div>
       <div class="cartao"><small>Pagas em ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(pagasNoMes, c => c.valor))}</strong><em>${pagasNoMes.length} conta(s)</em></div>
     </div>
@@ -510,6 +510,9 @@ function listaContas(main) {
   for (const s of main.querySelectorAll(".topo select"))
     s.onchange = () => { filtro[s.id] = ["mes", "ano"].includes(s.id) ? Number(s.value) : s.value; desenhar(); };
   main.querySelector("#nova").onclick = () => formConta();
+  const verAtrasadas = main.querySelector("#ver-atrasadas");
+  verAtrasadas.onclick = () => { filtro.situacao = filtro.situacao === "atrasadas" ? "mes" : "atrasadas"; desenhar(); };
+  verAtrasadas.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); verAtrasadas.click(); } };
   const arquivo = main.querySelector("#arquivo");
   if (arquivo) arquivo.onchange = e => gravarConta(async () => Dados.importarContas(JSON.parse(await e.target.files[0].text()).contas));
   const achar = id => db.contas.find(c => c.id === Number(id));
