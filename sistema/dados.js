@@ -84,7 +84,7 @@
     if (!c) clientes.push(c = { id: clientes.length + 1, nome: v.cliente, contato: null, codigo: v.codigo || proximoCodigo(clientes) });
     return {
       id, data: v.data, cliente_id: c.id, cliente_nome: v.cliente, forma_pagamento: v.forma,
-      bandeira: v.bandeira, frete: v.frete, taxa_valor: v.taxa_valor, cancelada: false,
+      bandeira: v.bandeira, frete: v.frete, taxa_valor: v.taxa_valor, cancelada: false, observacao: v.observacao || null,
       itens: v.itens.map(i => ({ produto_nome: i.produto, tipo: i.tipo, tamanho: i.tamanho,
         quantidade: i.quantidade, valor_unitario: i.unitario, valor_total: i.total })),
     };
@@ -101,6 +101,11 @@
       if (!r.ok) throw new Error("Rode scripts/preparar_importacao.py primeiro.");
       const a = await r.json();
       const clientes = [];
+      // Só na demonstração: mostra como ficaria juntar as descrições em "Sem Identificação".
+      const si = await fetch("../planilha/sem-identificacao.json");
+      const descricoes = new Set((si.ok ? await si.json() : []).map(n => n.toLowerCase()));
+      for (const v of a.vendas) if (descricoes.has(v.cliente.toLowerCase()))
+        Object.assign(v, { observacao: /^(andr[eé]|cliente( na loja)?)$/i.test(v.cliente) ? null : v.cliente, cliente: "Sem Identificação", codigo: "APS00000" });
       const f = await fetch("../planilha/financeiro.json");
       const contas = f.ok ? (await f.json()).contas.map((c, i) => ({ id: i + 1, ...c })) : [];
       const g = await fetch("../planilha/gestao.json");
