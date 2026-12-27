@@ -208,7 +208,7 @@ const cartaoAnos = (id, titulo, series, formato) => `<div class="cartao" id="${i
     ${MESES.map((n, i) => `<tr><td>${n}</td>${series.map(s => `<td class="n">${s.valores[i] === null ? "—" : formato(s.valores[i])}</td>`).join("")}</tr>`).join("")}</table></details></div>`;
 
 // Nomes que ele usa quando não sabe quem é o cliente: ficam fora da conta de novos e retornos.
-const semNome = nome => ["sem identificacao", "andre", "cliente", "cliente na loja"].includes(semAcento(nome).trim());
+const semNome = nome => ["sem identificacao", "cliente", "cliente na loja"].includes(semAcento(nome).trim());
 // Novo e retorno vão pelo código do cliente; o genérico APS00000 (e cadastro sem código) não entra.
 function temCodigoProprio() {
   const codigos = new Map(db.clientes.map(c => [c.id, c.codigo]));
@@ -395,7 +395,7 @@ function formVenda(origem) {
     const semTamanho = [...form.querySelectorAll("#itens .item")].find(l => !l.dataset.escolhido && acharNome(l.querySelector("input").value));
     if (semTamanho) throw new Error(`escolha o tamanho de ${semTamanho.querySelector("input").value}`);
     // Nome novo parecido com um já cadastrado: pergunta antes de criar outro cliente.
-    // "André" e "Cliente" eram usados quando ele não pegava o nome: agora tudo vai para "Sem Identificação".
+    // "Cliente" não é nome: vai para "Sem Identificação". "André" fica, pode ser um André de verdade.
     if (semNome(form.cliente.value)) form.cliente.value = "Sem Identificação";
     const digitado = form.cliente.value.trim();
     const cadastrado = acharIgual(db.clientes.map(x => x.nome), digitado);
