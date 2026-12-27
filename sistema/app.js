@@ -882,6 +882,7 @@ function listaContas(main) {
   const doMes = minhas.filter(c => c.vencimento.startsWith(mm));
   // Cada conta aparece só no mês em que vence, mesmo que tenha sido paga em outro.
   const pagasDoMes = doMes.filter(c => c.pago_em);
+  const pendentes = doMes.filter(c => !c.pago_em), vencidas = pendentes.filter(c => situacao(c) === "Atrasada").length;
   const lista = (filtro.situacao === "abertas" ? doMes.filter(c => !c.pago_em)
     : filtro.situacao === "atrasadas" ? atrasadas : filtro.situacao === "pagas" ? pagasDoMes : [...doMes]).sort((a, b) => a.vencimento.localeCompare(b.vencimento));
   const anos = Object.fromEntries([...new Set([...db.contas.map(c => c.vencimento.slice(0, 4)), String(filtro.ano)])].sort().map(a => [a, a]));
@@ -896,7 +897,7 @@ function listaContas(main) {
       <button class="principal" id="nova">+ Conta</button></div></div>
     <div class="grade kpis">
       <div class="cartao clicavel" id="ver-atrasadas" role="button" tabindex="0" aria-pressed="${filtro.situacao === "atrasadas"}"><small>Atrasadas, de todos os meses</small><strong>${reais(soma(atrasadas, c => c.valor))}</strong><em>${atrasadas.length} conta(s). Toque para ${filtro.situacao === "atrasadas" ? "voltar" : "ver"}.</em></div>
-      <div class="cartao"><small>A vencer em ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(doMes.filter(c => situacao(c) === "A vencer"), c => c.valor))}</strong></div>
+      <div class="cartao"><small>Pendentes de ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(pendentes, c => c.valor))}</strong><em>${vencidas} atrasada(s), ${pendentes.length - vencidas} a vencer</em></div>
       <div class="cartao"><small>Pagas de ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(pagasDoMes, c => c.valor))}</strong><em>${pagasDoMes.length} conta(s)</em></div>
       <div class="cartao"><small>Fixas em ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(doMes.filter(c => c.criterio === "Fixa"), c => c.valor))}</strong></div>
       <div class="cartao"><small>Variáveis em ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(doMes.filter(c => c.criterio !== "Fixa"), c => c.valor))}</strong></div>
