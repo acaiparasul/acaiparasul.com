@@ -32,7 +32,8 @@
       const contas = await tudo("contas", "*", "vencimento").catch(() => null);
       const metas = await sb.from("metas").select("*").then(ok).catch(() => null);
       const prospectos = await tudo("prospectos", "*", "nome").catch(() => null);
-      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas, metas, prospectos };
+      const insumos = await tudo("insumos", "*", "nome").catch(() => null);
+      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas, metas, prospectos, insumos };
     },
     async salvarVenda(v) { ok(await sb.rpc("salvar_venda", { v })); },
     async cancelarVenda(id) { ok(await sb.from("vendas").update({ cancelada: true }).eq("id", id)); },
@@ -54,6 +55,10 @@
     async salvarMetas(lista) { ok(await sb.from("metas").upsert(lista, { onConflict: "ano,mes" })); },
     async salvarProspecto(id, campos) {
       ok(id ? await sb.from("prospectos").update(campos).eq("id", id) : await sb.from("prospectos").insert(campos));
+    },
+    async salvarFicha(id, campos, insumos) {
+      ok(await sb.from("insumos").upsert(insumos, { onConflict: "nome" }));
+      ok(await sb.from("produtos").update(campos).eq("id", id));
     },
     async importarGestao(a) {
       // Só preenche produto que ainda não tem custo, para não apagar ajuste feito na tela.
@@ -99,7 +104,10 @@
       const contas = f.ok ? (await f.json()).contas.map((c, i) => ({ id: i + 1, ...c })) : [];
       const g = await fetch("../planilha/gestao.json");
       const gestao = g.ok ? await g.json() : { custos: [], prospectos: [] };
+      const fc = await fetch("../planilha/fichas.json");
+      const fichas = fc.ok ? await fc.json() : { insumos: [], novos: [], fichas: [] };
       memoria = {
+        insumos: fichas.insumos,
         contas,
         metas: [],
         prospectos: gestao.prospectos.map((p, i) => ({ id: i + 1, ...p })),
@@ -108,6 +116,9 @@
         produtos: a.produtos.map((p, i) => ({ id: i + 1, ativo: true, custo: gestao.custos.find(c => c.nome === p.nome && c.tamanho === p.tamanho)?.custo ?? null, ...p })),
         taxas: a.taxas,
       };
+      for (const n of fichas.novos) memoria.produtos.push({ id: memoria.produtos.length + 1, ativo: true, custo: null, ...n });
+      for (const x of fichas.fichas)
+        for (const pr of memoria.produtos) if (pr.nome === x.nome && pr.tamanho === x.tamanho && x.tipos.includes(pr.tipo)) pr.ficha = x.ficha;
       return memoria;
     },
     async salvarVenda(v) { memoria.vendas.push(nova(v, memoria.vendas.length + 1, memoria.clientes)); },
@@ -121,6 +132,10 @@
     async incluirContas(lista) { for (const c of lista) memoria.contas.push({ ...c, id: Math.max(0, ...memoria.contas.map(x => x.id)) + 1 }); },
     async salvarConta(id, campos) { Object.assign(memoria.contas.find(x => x.id === id), campos); },
     async excluirConta(id) { memoria.contas = memoria.contas.filter(x => x.id !== id); },
+    async salvarFicha(id, campos, insumos) {
+      for (const n of insumos) memoria.insumos = [...memoria.insumos.filter(i => i.nome !== n.nome), n];
+      Object.assign(memoria.produtos.find(x => x.id === id), campos);
+    },
     async salvarMetas(lista) {
       for (const n of lista) memoria.metas = [...memoria.metas.filter(m => m.ano !== n.ano || m.mes !== n.mes), n];
     },
