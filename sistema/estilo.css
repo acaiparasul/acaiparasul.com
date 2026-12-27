@@ -157,3 +157,13 @@ td.filho{padding-left:24px}
   .historico.com-obs td:nth-child(5) { white-space: nowrap; }
   .historico.com-obs th:nth-child(3) { font-size: 10.5px; }
 }
+.rotulo { margin: 0 0 -6px; font-size: 13px; color: var(--apagado); }
+.tamanhos.escolha button { flex: 1; padding: 10px 8px; font-size: 14px; border-radius: 10px; }
+.form [hidden] { display: none; }
+.parcelas { display: flex; flex-direction: column; gap: 8px; }
+.parcela { display: grid; grid-template-columns: 44px 1fr 1fr; gap: 8px; align-items: center; }
+.parcela input { min-width: 0; width: 100%; }
+@media(max-width:760px){
+  .parcela { grid-template-columns: 30px 1.5fr 1fr; gap: 6px; }
+  .parcela input { padding-left: 6px; padding-right: 4px; font-size: 14px; }
+}

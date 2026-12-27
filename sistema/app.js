@@ -782,56 +782,129 @@ function somarMeses(data, n) {
   return new Date(a, m - 1 + n, Math.min(d, ultimo)).toLocaleDateString("sv-SE");
 }
 
+// Parcelas de uma compra: o resto dos centavos vai na última.
+function dividir(total, n, primeiro, intervalo) {
+  const cada = Math.floor(total * 100 / n) / 100;
+  return Array.from({ length: n }, (_, i) => ({
+    valor: i === n - 1 ? Math.round((total - cada * (n - 1)) * 100) / 100 : cada,
+    vencimento: intervalo === "mes" ? somarMeses(primeiro, i) : somarDias(primeiro, i * Number(intervalo)),
+  }));
+}
+function somarDias(data, n) {
+  const [a, m, d] = data.split("-").map(Number);
+  return new Date(a, m - 1, d + n).toLocaleDateString("sv-SE");
+}
+const fornecedores = () => [...new Set(db.contas.map(c => c.fornecedor).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+
 function formConta(conta) {
-  const categorias = [...new Set(db.contas.map(c => c.categoria))].sort();
-  abrirJanela(conta ? "Editar conta" : "Nova conta", `
+  const categorias = [...new Set(["Mercadoria", ...db.contas.map(c => c.categoria)])].sort();
+  const escolha = (nome, opcoes, atual) => `<input type="hidden" name="${nome}" value="${atual}"><div class="tamanhos escolha" data-campo="${nome}" role="group">${opcoes
+    .map(([v, n]) => `<button type="button" data-v="${v}" aria-pressed="${v === atual}">${n}</button>`).join("")}</div>`;
+  const form = abrirJanela(conta ? "Editar conta" : "Nova conta", `
     <div class="duas">
-      ${campo("Descrição", "descricao", conta?.descricao, "required")}
-      ${campo("Valor", "valor", conta?.valor, 'inputmode="decimal" required')}
-      ${campo("Vencimento", "vencimento", conta?.vencimento || hoje(), 'type="date" required')}
+      ${campo("Fornecedor (se for compra)", "fornecedor", conta?.fornecedor || "", 'autocomplete="off"')}
+      ${campo("Descrição", "descricao", conta?.descricao, "")}
       ${campo("Categoria", "categoria", conta?.categoria, 'list="categorias"')}
       <label>De quem é<select name="natureza"><option value="PJ">Empresa</option><option value="PF" ${conta?.natureza === "PF" ? "selected" : ""}>Pessoal</option></select></label>
-      <label>Tipo<select name="criterio"><option>Variável</option><option ${conta?.criterio === "Fixa" ? "selected" : ""}>Fixa</option></select></label>
-      ${campo("Pago em (em branco se não pagou)", "pago_em", conta?.pago_em, 'type="date"')}
-      ${conta ? "" : campo("Repetir por quantos meses", "meses", 1, 'type="number" min="1" max="60"')}
     </div>
+    <p class="rotulo">Tipo</p>
+    ${escolha("criterio", [["Fixa", "Fixa"], ["Variável", "Variável"]], conta?.criterio || "Variável")}
+    ${conta ? "" : `<p class="rotulo">Como vai pagar</p>${escolha("modo", [["vista", "À vista"], ["parcelado", "Parcelado"], ["repete", "Repete todo mês"]], "vista")}`}
+    <div class="duas">
+      ${campo("Valor", "valor", conta?.valor, 'inputmode="decimal" required')}
+      <label class="so-parcelado">Número de parcelas<input name="parcelas" type="number" min="2" max="48" value="2"></label>
+      ${campo("Vencimento", "vencimento", conta?.vencimento || hoje(), 'type="date" required')}
+      <label class="so-parcelado">Intervalo<select name="intervalo"><option value="mes">Todo mês</option><option value="7">A cada 7 dias</option><option value="14">A cada 14 dias</option><option value="30">A cada 30 dias</option></select></label>
+      <label class="so-repete">Por quantos meses<input name="meses" type="number" min="2" max="60" value="12"></label>
+      ${campo("Pago em (em branco se não pagou)", "pago_em", conta?.pago_em, 'type="date"')}
+    </div>
+    <div class="parcelas so-parcelado" aria-live="polite"></div>
     <datalist id="categorias">${categorias.map(c => `<option value="${esc(c)}">`).join("")}</datalist>`,
     async form => {
       const f = dados(form);
-      const base = { descricao: f.descricao, categoria: f.categoria || "Outros", natureza: f.natureza,
-        criterio: f.criterio, valor: numero(f.valor), vencimento: f.vencimento };
-      if (conta) await Dados.salvarConta(conta.id, { ...base, pago_em: f.pago_em || null });
-      else await Dados.incluirContas(Array.from({ length: Number(f.meses) || 1 }, (_, i) =>
-        ({ ...base, vencimento: somarMeses(base.vencimento, i), pago_em: !i && f.pago_em ? f.pago_em : null })));
+      const descricao = f.descricao || f.fornecedor;
+      if (!descricao) throw new Error("preencha o fornecedor ou a descrição");
+      const base = { descricao, fornecedor: f.fornecedor || null, categoria: f.categoria || (f.fornecedor ? "Mercadoria" : "Outros"),
+        natureza: f.natureza, criterio: f.criterio, valor: numero(f.valor), vencimento: f.vencimento };
+      if (conta) return void await Dados.salvarConta(conta.id, { ...base, pago_em: f.pago_em || null });
+      if (!(base.valor > 0)) throw new Error("preencha o valor");
+      const linhas = f.modo === "parcelado"
+        ? [...form.querySelectorAll(".parcelas .parcela")].map((l, i, todas) => ({ vencimento: l.querySelector("[type=date]").value,
+            valor: numero(l.querySelector("[inputmode]").value), parcela: i + 1, parcelas: todas.length }))
+        : Array.from({ length: f.modo === "repete" ? Number(f.meses) || 1 : 1 }, (_, i) => ({ vencimento: somarMeses(base.vencimento, i) }));
+      if (linhas.some(l => !l.vencimento || (f.modo === "parcelado" && !(l.valor > 0)))) throw new Error("confira as datas e os valores das parcelas");
+      await Dados.incluirContas(linhas.map((l, i) => ({ parcela: null, parcelas: null, ...base, ...l, pago_em: !i && f.pago_em ? f.pago_em : null })));
     });
+  const parcelar = () => {
+    const area = form.querySelector(".parcelas"), total = numero(form.valor.value), n = Math.min(48, Number(form.parcelas.value));
+    if (conta || form.modo.value !== "parcelado" || !(total > 0) || !(n >= 2) || !form.vencimento.value) return void (area.innerHTML = "");
+    area.innerHTML = dividir(total, n, form.vencimento.value, form.intervalo.value).map((p, i) => `<div class="parcela"><b>${i + 1}/${n}</b>
+      <input type="date" value="${p.vencimento}" aria-label="Vencimento da parcela ${i + 1}">
+      <input inputmode="decimal" value="${p.valor.toFixed(2).replace(".", ",")}" aria-label="Valor da parcela ${i + 1}"></div>`).join("") + `<small class="soma"></small>`;
+    somaParcelas();
+  };
+  const somaParcelas = () => {
+    const alvo = form.querySelector(".parcelas .soma");
+    if (!alvo) return;
+    const somado = soma([...form.querySelectorAll(".parcelas [inputmode]")], i => numero(i.value));
+    alvo.textContent = `Soma das parcelas: ${reais(somado)}${Math.abs(somado - numero(form.valor.value)) > 0.001 ? " (diferente do valor total)" : ""}`;
+  };
+  const ajustar = () => {
+    const modo = conta ? "vista" : form.modo.value;
+    for (const [classe, m] of [[".so-parcelado", "parcelado"], [".so-repete", "repete"]])
+      for (const el of form.querySelectorAll(classe)) el.hidden = modo !== m;
+    const rotulo = (nome, texto) => { form[nome].parentElement.firstChild.textContent = texto; };
+    rotulo("valor", { vista: "Valor", parcelado: "Valor total da compra", repete: "Valor de cada mês" }[modo]);
+    rotulo("vencimento", { vista: "Vencimento", parcelado: "1º vencimento", repete: "1º vencimento" }[modo]);
+    parcelar();
+  };
+  for (const g of form.querySelectorAll(".escolha")) g.onclick = e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    form[g.dataset.campo].value = b.dataset.v;
+    for (const x of g.children) x.setAttribute("aria-pressed", x === b);
+    if (g.dataset.campo === "modo") ajustar();
+  };
+  for (const nome of ["valor", "parcelas", "vencimento", "intervalo"]) form[nome].addEventListener("input", parcelar);
+  form.querySelector(".parcelas").addEventListener("input", somaParcelas);
+  sugerir(form.fornecedor, fornecedores().map(valor => ({ valor })));
+  ajustar();
 }
 
 function listaContas(main) {
   if (!db.contas) return semContas(main);
   const mm = `${filtro.ano}-${String(filtro.mes).padStart(2, "0")}`;
-  const minhas = db.contas.filter(daNatureza);
+  const todos = fornecedores();
+  if (!todos.includes(filtro.fornecedor)) filtro.fornecedor = "";
+  const minhas = db.contas.filter(c => daNatureza(c) && (!filtro.criterio || c.criterio === filtro.criterio)
+    && (!filtro.fornecedor || c.fornecedor === filtro.fornecedor));
   const atrasadas = minhas.filter(c => situacao(c) === "Atrasada");
   const doMes = minhas.filter(c => c.vencimento.startsWith(mm));
-  const pagasNoMes = minhas.filter(c => c.pago_em?.startsWith(mm));
+  // Cada conta aparece só no mês em que vence, mesmo que tenha sido paga em outro.
+  const pagasDoMes = doMes.filter(c => c.pago_em);
   const lista = (filtro.situacao === "abertas" ? doMes.filter(c => !c.pago_em)
-    : filtro.situacao === "atrasadas" ? atrasadas : filtro.situacao === "pagas" ? pagasNoMes : [...new Set([...doMes, ...pagasNoMes])]).sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+    : filtro.situacao === "atrasadas" ? atrasadas : filtro.situacao === "pagas" ? pagasDoMes : [...doMes]).sort((a, b) => a.vencimento.localeCompare(b.vencimento));
   const anos = Object.fromEntries([...new Set([...db.contas.map(c => c.vencimento.slice(0, 4)), String(filtro.ano)])].sort().map(a => [a, a]));
 
   main.innerHTML = `<div class="topo"><h1>Contas</h1><div class="filtros">
       ${seletor("natureza", "De quem", NATUREZAS, filtro.natureza)}
+      ${seletor("criterio", "Tipo", [["", "Fixas e variáveis"], ["Fixa", "Fixas"], ["Variável", "Variáveis"]], filtro.criterio || "")}
+      ${todos.length ? seletor("fornecedor", "Fornecedor", [["", "Todos os fornecedores"], ...todos.map(x => [esc(x), esc(x)])], esc(filtro.fornecedor || "")) : ""}
       ${seletor("situacao", "Mostrar", { mes: "Todas", abertas: "Pendentes", pagas: "Pagas" }, filtro.situacao)}
       ${seletor("mes", "Mês", Object.fromEntries(MESES.map((n, i) => [i + 1, n])), filtro.mes)}
       ${seletor("ano", "Ano", anos, filtro.ano)}
       <button class="principal" id="nova">+ Conta</button></div></div>
-    <div class="grade">
+    <div class="grade kpis">
       <div class="cartao clicavel" id="ver-atrasadas" role="button" tabindex="0" aria-pressed="${filtro.situacao === "atrasadas"}"><small>Atrasadas, de todos os meses</small><strong>${reais(soma(atrasadas, c => c.valor))}</strong><em>${atrasadas.length} conta(s). Toque para ${filtro.situacao === "atrasadas" ? "voltar" : "ver"}.</em></div>
       <div class="cartao"><small>A vencer em ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(doMes.filter(c => situacao(c) === "A vencer"), c => c.valor))}</strong></div>
-      <div class="cartao"><small>Pagas em ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(pagasNoMes, c => c.valor))}</strong><em>${pagasNoMes.length} conta(s)</em></div>
+      <div class="cartao"><small>Pagas de ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(pagasDoMes, c => c.valor))}</strong><em>${pagasDoMes.length} conta(s)</em></div>
+      <div class="cartao"><small>Fixas em ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(doMes.filter(c => c.criterio === "Fixa"), c => c.valor))}</strong></div>
+      <div class="cartao"><small>Variáveis em ${MESES[filtro.mes - 1]}</small><strong>${reais(soma(doMes.filter(c => c.criterio !== "Fixa"), c => c.valor))}</strong></div>
     </div>
     ${db.contas.length ? "" : `<div class="cartao form" style="margin-bottom:12px"><h2>Trazer as contas da planilha</h2><p>Escolha o arquivo <b>financeiro.json</b>.</p><input type="file" id="arquivo" accept=".json" aria-label="Arquivo de contas"></div>`}
     <div class="cartao rolagem"><table><tr><th>Vence</th><th>Conta</th><th class="n">Valor</th><th></th></tr>
       ${lista.map(c => `<tr><td>${dataBR(c.vencimento)}</td>
-        <td><b>${esc(c.descricao)}</b><br><small>${esc(c.categoria)} · ${NATUREZAS[c.natureza]} · <span class="${situacao(c) === "Atrasada" ? "atraso" : ""}">${situacao(c) === "Atrasada" ? "⚠ " : ""}${situacao(c)}${c.pago_em ? ` em ${dataBR(c.pago_em)}` : ""}</span></small></td>
+        <td><b>${esc(c.descricao)}</b>${c.parcelas ? ` <small>${c.parcela}/${c.parcelas}</small>` : ""}<br><small>${c.fornecedor && c.fornecedor !== c.descricao ? `${esc(c.fornecedor)} · ` : ""}${esc(c.categoria)} · ${c.criterio} · ${NATUREZAS[c.natureza]} · <span class="${situacao(c) === "Atrasada" ? "atraso" : ""}">${situacao(c) === "Atrasada" ? "⚠ " : ""}${situacao(c)}${c.pago_em ? ` em ${dataBR(c.pago_em)}` : ""}</span></small></td>
         <td class="n">${reais(Number(c.valor))}</td>
         <td class="n"><span class="chave" role="group" aria-label="Situação">${[["1", "Paga"], ["", "Pendente"]].map(([v, n]) => `<button data-pagar="${c.id}" data-paga="${v}" aria-pressed="${Boolean(c.pago_em) === Boolean(v)}">${n}</button>`).join("")}</span><button class="leve" data-editar="${c.id}">Editar</button><button class="leve" data-excluir="${c.id}">Excluir</button></td></tr>`).join("")
         || `<tr><td colspan="4">Nenhuma conta aqui.</td></tr>`}</table></div>`;
