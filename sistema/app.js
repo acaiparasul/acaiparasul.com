@@ -372,11 +372,14 @@ function formVenda(origem) {
   const opcoes = (lista, atual) => lista.map(x => `<option ${x === atual ? "selected" : ""}>${esc(x)}</option>`).join("");
 
   const corpo = `
+      <div class="atalhos">
+        <button type="button" id="sem-nome">Sem nome</button>
+        <button type="button" id="cliente-na-venda">+ Cadastrar cliente novo</button>
+      </div>
       <div class="duas">
         <div><label>Cliente (nome ou código)<input name="cliente" required autocomplete="off" value="${esc(origem?.cliente_nome)}"></label>
           <small id="retorno" aria-live="polite"></small>
-          <button type="button" class="leve" id="sem-nome">Sem nome</button>
-          <button type="button" class="leve" id="cliente-na-venda">+ Cadastrar cliente novo</button></div>
+          </div>
         <label>Data<input name="data" type="date" required value="${origem?.data || hoje()}"></label>
       </div>
       <div class="parecidos" aria-live="polite"></div>
@@ -664,11 +667,12 @@ function listaClientes(main) {
 function verCompras(c) {
   const vendas = db.vendas.filter(v => v.cliente_id === c.id && !v.cancelada).sort((a, b) => b.data.localeCompare(a.data));
   const itens = vendas.flatMap(v => v.itens.map(i => ({ data: v.data, observacao: v.observacao, ...i })));
+  const comObservacao = itens.some(i => i.observacao);
   const janela = abrirJanela(`Compras de ${c.nome}`,
     `<p><small>${esc(c.codigo || "")} · ${contarVendas(vendas)} compra(s) · ${contarItens(vendas).toLocaleString("pt-BR")} item(ns) · ${reais(soma(itens, i => Number(i.valor_total)))}${vendas.length ? ` · ticket médio ${reais(soma(itens, i => Number(i.valor_total)) / contarVendas(vendas))}` : ""}</small>
       ${!temCodigoProprio()(c.id) || !vendas.length ? "" : `<br><small>Cliente desde ${dataBR(vendas.at(-1).data)} · ${resumoRetorno(vindasPorCliente().get(c.id))}</small>`}</p>
-     <div class="rolagem"><table class="historico"><thead><tr><th>Data</th><th>Produto</th><th class="n">Qtd.</th><th class="n">Valor</th></tr></thead><tbody>
-     ${itens.map(i => `<tr><td>${dataBR(i.data).slice(0, 6)}${i.data.slice(2, 4)}</td><td>${esc(i.produto_nome)}<br><small>${esc([i.tipo, i.tamanho].filter(Boolean).join(" "))}</small>${i.observacao ? `<br><small><i>${esc(i.observacao)}</i></small>` : ""}</td>
+     <div class="rolagem"><table class="historico${comObservacao ? " com-obs" : ""}"><thead><tr><th>Data</th><th>Produto</th>${comObservacao ? "<th>Observação</th>" : ""}<th class="n">Qtd.</th><th class="n">Valor</th></tr></thead><tbody>
+     ${itens.map(i => `<tr><td>${dataBR(i.data).slice(0, 6)}${i.data.slice(2, 4)}</td><td>${esc(i.produto_nome)}<br><small>${esc([i.tipo, i.tamanho].filter(Boolean).join(" "))}</small></td>${comObservacao ? `<td>${esc(i.observacao || "")}</td>` : ""}
        <td class="n">${Number(i.quantidade).toLocaleString("pt-BR")}</td><td class="n">${reais(Number(i.valor_total))}</td></tr>`).join("")}
      </tbody></table></div>`, () => {});
   janela.querySelector(".principal").remove();

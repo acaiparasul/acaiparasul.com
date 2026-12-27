@@ -144,3 +144,16 @@ td.filho{padding-left:24px}
 .preco-alto .aviso button { text-align: left; }
 .historico td, .historico th { padding-left: 3px; padding-right: 3px; font-size: 13px; }
 @media(max-width:760px){ .historico td, .historico th { font-size: 12px; } .historico td:nth-child(2) { overflow-wrap: anywhere; } }
+.atalhos { display: flex; gap: 10px; }
+.atalhos button { flex: 1; font-weight: 600; padding: 11px 10px; }
+#sem-nome { background: var(--ouro); border-color: var(--ouro); color: var(--texto); }
+#cliente-na-venda { background: var(--roxo); border-color: var(--roxo); color: #fff; }
+@media(max-width:760px){
+  .historico.com-obs { table-layout: fixed; width: 100%; }
+  .historico.com-obs th:first-child { width: 56px; }
+  .historico.com-obs th:nth-child(4) { width: 30px; }
+  .historico.com-obs th:nth-child(5) { width: 68px; }
+  .historico.com-obs th, .historico.com-obs td { font-size: 11.5px; overflow-wrap: break-word; }
+  .historico.com-obs td:nth-child(5) { white-space: nowrap; }
+  .historico.com-obs th:nth-child(3) { font-size: 10.5px; }
+}
