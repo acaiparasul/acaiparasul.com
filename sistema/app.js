@@ -216,6 +216,9 @@ function vindasPorCliente(ignorar) {
     dias.set(v.cliente_id, (dias.get(v.cliente_id) || new Set()).add(v.data));
   return new Map([...dias].map(([id, d]) => [id, [...d].sort()]));
 }
+// Uma venda é tudo o que o cliente levou no mesmo dia. Sem nome não dá para juntar: cada lançamento conta uma.
+const contarVendas = lista => new Set(lista.map(v => semNome(v.cliente_nome) ? `s${v.id}` : `${v.cliente_id}|${v.data}`)).size;
+const contarItens = lista => soma(lista.flatMap(v => v.itens), i => i.quantidade);
 const vezes = n => `${n} ${n === 1 ? "vez" : "vezes"}`;
 // Ex.: "Voltou 4 vezes · a cada 20 dias" (média entre as vindas). Uma vinda só: "Comprou uma vez".
 function resumoRetorno(d) {
@@ -252,7 +255,14 @@ function painel(main) {
   const acumulado = a => soma(doAno(a).filter(v => v.data.slice(5) <= limite), totalVenda);
   const variacao = (a, b) => b ? `${a >= b ? "▲" : "▼"} ${Math.abs((a / b - 1) * 100).toFixed(0)}% vs. mesmo período de ${ano - 1}` : `sem vendas em ${ano - 1}`;
   const fatMes = soma(vm, totalVenda);
-  const unidadesDe = lista => soma(lista.flatMap(v => v.itens), i => i.quantidade);
+  const vendasMes = contarVendas(vm);
+  const resumoMeses = MESES.map((n, k) => {
+    const lista = doAno(ano).filter(v => Number(v.data.slice(5, 7)) === k + 1);
+    return { mes: n, lista };
+  }).filter(x => x.lista.length).concat({ mes: "Ano", lista: doAno(ano) }).map(({ mes: n, lista }) => {
+    const total = soma(lista, totalVenda), vendas = contarVendas(lista);
+    return `<tr${n === "Ano" ? ' class="fecho"' : ""}><td>${n}</td><td class="n">${vendas.toLocaleString("pt-BR")}</td><td class="n">${contarItens(lista).toLocaleString("pt-BR")}</td><td class="n">${reais(vendas ? total / vendas : 0)}</td><td class="n">${reais(total)}</td></tr>`;
+  }).join("");
   const maximo = Math.max(1, ...atual, ...antes);
   // Evolução dos três últimos anos; meses que ainda não chegaram ficam sem ponto.
   const agora = hoje().slice(0, 7);
@@ -279,9 +289,9 @@ function painel(main) {
     <div class="grade kpis">
       <div class="cartao"><small>Faturamento do mês</small><strong>${reais(fatMes)}</strong><em>${variacao(fatMes, soma(vmAntes, totalVenda))}</em></div>
       <div class="cartao"><small>Faturamento no ano</small><strong>${reais(acumulado(ano))}</strong><em>${variacao(acumulado(ano), acumulado(ano - 1))}</em></div>
-      <div class="cartao"><small>Unidades vendidas no mês</small><strong>${unidadesDe(vm).toLocaleString("pt-BR")}</strong><em>${variacao(unidadesDe(vm), unidadesDe(vmAntes))}</em></div>
-      <div class="cartao"><small>Vendas no mês</small><strong>${vm.length}</strong><em>${variacao(vm.length, vmAntes.length)}</em></div>
-      <div class="cartao"><small>Ticket médio no mês</small><strong>${reais(vm.length ? fatMes / vm.length : 0)}</strong><em>por venda</em></div>
+      <div class="cartao"><small>Itens vendidos no mês</small><strong>${contarItens(vm).toLocaleString("pt-BR")}</strong><em>${variacao(contarItens(vm), contarItens(vmAntes))}</em></div>
+      <div class="cartao"><small>Vendas no mês</small><strong>${vendasMes}</strong><em>${variacao(vendasMes, contarVendas(vmAntes))}</em></div>
+      <div class="cartao"><small>Ticket médio no mês</small><strong>${reais(vendasMes ? fatMes / vendasMes : 0)}</strong><em>por venda</em></div>
     </div>
     <div class="cartao clientes-mes">
       <div class="titulo"><h2>Clientes do mês</h2><strong>${noMes.length}</strong></div>
@@ -302,6 +312,8 @@ function painel(main) {
       <details><summary>Ver em tabela</summary><table><tr><th>Mês</th><th class="n">${ano - 1}</th><th class="n">${ano}</th></tr>
         ${MESES.map((n, i) => `<tr><td>${n}</td><td class="n">${reais(antes[i])}</td><td class="n">${reais(atual[i])}</td></tr>`).join("")}</table></details>
     </div>
+    <div class="cartao rolagem" style="margin-bottom:12px"><h2>Resumo mês a mês de ${ano}</h2><p class="sub">Uma venda é tudo o que o cliente levou no mesmo dia.</p>
+      <table class="por-mes"><thead><tr><th>Mês</th><th class="n">Vendas</th><th class="n">Itens</th><th class="n">Ticket médio</th><th class="n">Faturamento</th></tr></thead><tbody>${resumoMeses}</tbody></table></div>
     <div class="grade rankings">
       <div class="cartao"><h2>Top 10 produtos que mais venderam</h2><p class="sub">Em valor vendido, em ${ano}</p>${ranking(doAno(ano).flatMap(v => v.itens), i => [i.produto_nome, i.tamanho].filter(Boolean).join(" · "), i => i.valor_total, 10)}</div>
       <div class="cartao"><h2>Top 10 produtos que mais saíram</h2><p class="sub">Em quantidade de unidades, em ${ano}</p>${ranking(doAno(ano).flatMap(v => v.itens), i => [i.produto_nome, i.tamanho].filter(Boolean).join(" · "), i => i.quantidade, 10, n => `${n.toLocaleString("pt-BR")} un.`)}</div>
@@ -561,7 +573,7 @@ function listaVendas(main) {
       .filter(v => !v.cancelada && noPeriodo.test(v.data))
       .filter(v => !termo || semAcento(`${v.cliente_nome} ${codigos.get(v.cliente_id)} ${dataBR(v.data)} ${v.itens.map(i => i.produto_nome).join(" ")}`).includes(termo))
       .sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id);
-    area.innerHTML = `<p><small>${lista.length} venda(s), total de <b>${reais(soma(lista, totalVenda))}</b></small></p>
+    area.innerHTML = `<p><small>${contarVendas(lista)} venda(s), ${contarItens(lista).toLocaleString("pt-BR")} item(ns), total de <b>${reais(soma(lista, totalVenda))}</b></small></p>
       <table><tr><th>Data</th><th>Cliente e produtos</th><th class="n">Total</th><th></th></tr>
       ${lista.slice(0, 100).map(v => `<tr><td>${dataBR(v.data)}</td>
         <td><b>${esc(v.cliente_nome)}</b><br><small>${v.itens.map(i => esc(`${Number(i.quantidade)}× ${i.produto_nome} ${i.tamanho}`)).join(", ")}</small></td>
@@ -585,10 +597,11 @@ function listaVendas(main) {
 function listaClientes(main) {
   const resumo = new Map();
   for (const v of db.vendas.filter(v => !v.cancelada)) {
-    const r = resumo.get(v.cliente_id) || { total: 0, vezes: 0, ultima: "" };
-    r.total += totalVenda(v); r.vezes++; if (v.data > r.ultima) r.ultima = v.data;
+    const r = resumo.get(v.cliente_id) || { total: 0, lista: [], ultima: "" };
+    r.total += totalVenda(v); r.lista.push(v); if (v.data > r.ultima) r.ultima = v.data;
     resumo.set(v.cliente_id, r);
   }
+  for (const r of resumo.values()) r.vezes = contarVendas(r.lista);
   const vindas = vindasPorCliente();
   filtro.retorno ??= "todos";
   const passa = c => filtro.retorno === "todos" || (filtro.retorno === "voltaram" ? vindas.get(c.id)?.length > 1 : vindas.get(c.id)?.length === 1);
@@ -598,14 +611,14 @@ function listaClientes(main) {
     const lista = db.clientes.filter(c => passa(c) && semAcento(`${c.nome} ${c.codigo || ""}`).includes(termo))
       .sort((a, b) => !a.codigo - !b.codigo || (a.codigo || "").localeCompare(b.codigo || "") || a.nome.localeCompare(b.nome));
     area.innerHTML = `<p><small>${lista.length} cliente(s)</small></p>
-      <table><thead><tr><th>Código</th><th>Cliente</th><th>Última compra</th><th class="n">Compras</th><th class="n">Total</th><th></th></tr></thead><tbody></tbody></table>
+      <table><thead><tr><th>Código</th><th>Cliente</th><th>Última compra</th><th class="n">Compras</th><th class="n">Total</th><th class="n">Ticket médio</th><th></th></tr></thead><tbody></tbody></table>
       <div class="fim"></div>`;
     const corpo = area.querySelector("tbody"), fim = area.querySelector(".fim");
     let mostrados = 0;
     // Entram mais clientes quando a rolagem chega perto do fim.
     const mais = () => {
       corpo.insertAdjacentHTML("beforeend", lista.slice(mostrados, mostrados += 60).map(c => { const r = resumo.get(c.id); return `<tr><td>${esc(c.codigo || "—")}</td><td><b>${esc(c.nome)}</b><br><small>${esc([c.contato, resumoRetorno(vindas.get(c.id))].filter(Boolean).join(" · "))}</small></td>
-        <td>${r ? dataBR(r.ultima) : "—"}</td><td class="n">${r ? `<button class="leve" data-compras="${c.id}" aria-label="Ver compras de ${esc(c.nome)}"><u>${r.vezes}</u></button>` : 0}</td><td class="n">${reais(r?.total)}</td>
+        <td>${r ? dataBR(r.ultima) : "—"}</td><td class="n">${r ? `<button class="leve" data-compras="${c.id}" aria-label="Ver compras de ${esc(c.nome)}"><u>${r.vezes}</u></button>` : 0}</td><td class="n">${reais(r?.total)}</td><td class="n">${r ? reais(r.total / r.vezes) : "—"}</td>
         <td class="n"><button class="leve" data-id="${c.id}">Editar</button></td></tr>`; }).join(""));
     };
     mais();
@@ -634,7 +647,7 @@ function verCompras(c) {
   const vendas = db.vendas.filter(v => v.cliente_id === c.id && !v.cancelada).sort((a, b) => b.data.localeCompare(a.data));
   const itens = vendas.flatMap(v => v.itens.map(i => ({ data: v.data, ...i })));
   const janela = abrirJanela(`Compras de ${c.nome}`,
-    `<p><small>${esc(c.codigo || "")} · ${vendas.length} compra(s) · ${reais(soma(itens, i => Number(i.valor_total)))}</small>
+    `<p><small>${esc(c.codigo || "")} · ${contarVendas(vendas)} compra(s) · ${contarItens(vendas).toLocaleString("pt-BR")} item(ns) · ${reais(soma(itens, i => Number(i.valor_total)))}${vendas.length ? ` · ticket médio ${reais(soma(itens, i => Number(i.valor_total)) / contarVendas(vendas))}` : ""}</small>
       ${semNome(c.nome) || !vendas.length ? "" : `<br><small>Cliente desde ${dataBR(vendas.at(-1).data)} · ${resumoRetorno(vindasPorCliente().get(c.id))}</small>`}</p>
      <div class="rolagem"><table class="historico"><thead><tr><th>Data</th><th>Produto</th><th class="n">Qtd.</th><th class="n">Valor</th></tr></thead><tbody>
      ${itens.map(i => `<tr><td>${dataBR(i.data).slice(0, 6)}${i.data.slice(2, 4)}</td><td>${esc(i.produto_nome)}<br><small>${esc([i.tipo, i.tamanho].filter(Boolean).join(" "))}</small></td>

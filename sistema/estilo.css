@@ -137,6 +137,8 @@ td.filho{padding-left:24px}
 .parecidos:empty { display: none; }
 .parecidos .aviso { display: flex; flex-direction: column; gap: 8px; margin: 0; }
 .parecidos .aviso button { text-align: left; }
+.por-mes .fecho td { font-weight: 600; }
+@media(max-width:760px){ .por-mes td, .por-mes th { font-size: 12px; padding-left: 4px; padding-right: 4px; } }
 .preco-alto:empty { display: none; }
 .preco-alto .aviso { display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; }
 .preco-alto .aviso button { text-align: left; }
