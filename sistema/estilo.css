@@ -63,7 +63,6 @@ table{width:100%;border-collapse:collapse;font-size:14px}
 th{text-align:left;color:var(--apagado);font-weight:500;font-size:12px}
 th,td{padding:9px 8px;border-bottom:1px solid var(--linha);vertical-align:top}
 td.n,th.n{text-align:right;white-space:nowrap}
-tr.cancelada td{color:var(--apagado);text-decoration:line-through}
 
 .form{display:grid;gap:12px}
 .duas{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
@@ -109,3 +108,11 @@ dialog [role=alert]:empty{display:none}
   .insumo.cab span:nth-child(1),.insumo.cab span:nth-child(5),.insumo.cab span:nth-child(6){display:none}
   .resumo strong{font-size:16px}
 }
+
+.tamanhos{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
+.tamanhos:empty{display:none}
+.tamanhos button{padding:6px 12px;border-radius:999px;font-size:13px}
+.tamanhos button[aria-pressed=true]{background:var(--vinho);border-color:var(--vinho);color:#fff}
+.grupo{display:block;width:100%;text-align:left;background:none;border:0;padding:2px 0}
+.grupo small{color:var(--apagado);margin-left:6px}
+td.filho{padding-left:24px}

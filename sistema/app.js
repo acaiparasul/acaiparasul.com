@@ -213,6 +213,15 @@ function telaImportar(main) {
 /* ---------- nova venda ---------- */
 function formVenda(origem) {
   const produtos = db.produtos.filter(p => p.ativo);
+  // Os mais vendidos aparecem primeiro, tanto os produtos quanto os tamanhos.
+  const saidas = new Map(), porNome = new Map();
+  for (const v of db.vendas) if (!v.cancelada) for (const i of v.itens)
+    for (const k of [i.produto_nome, chaveProduto({ nome: i.produto_nome, tamanho: i.tamanho, tipo: i.tipo })]) saidas.set(k, (saidas.get(k) || 0) + 1);
+  const vendeu = k => saidas.get(k) || 0;
+  for (const p of [...produtos].sort((a, b) => vendeu(chaveProduto(b)) - vendeu(chaveProduto(a)) || chaveProduto(a).localeCompare(chaveProduto(b))))
+    porNome.set(p.nome, [...(porNome.get(p.nome) || []), p]);
+  const nomes = [...porNome.keys()].sort((a, b) => vendeu(b) - vendeu(a) || a.localeCompare(b));
+  const acharNome = texto => nomes.find(n => n.toLowerCase() === texto.trim().toLowerCase());
   const formas = ["Pix", "Dinheiro", "Cartão de Débito", "Cartão de Crédito", "Boleto", "Cortesia"];
   const bandeiras = [...new Set(db.taxas.filter(t => t.forma.startsWith("Cartão")).map(t => t.bandeira).filter(Boolean))];
   const opcoes = (lista, atual) => lista.map(x => `<option ${x === atual ? "selected" : ""}>${esc(x)}</option>`).join("");
@@ -223,7 +232,7 @@ function formVenda(origem) {
         <label>Data<input name="data" type="date" required value="${origem?.data || hoje()}"></label>
       </div>
       <datalist id="clientes">${db.clientes.map(c => `<option value="${esc(c.nome)}" label="${esc(c.codigo || "")}">`).join("")}</datalist>
-      <datalist id="produtos">${produtos.map(p => `<option value="${esc(chaveProduto(p))}">`).join("")}</datalist>
+      <datalist id="produtos">${nomes.map(n => `<option value="${esc(n)}">`).join("")}</datalist>
       <div id="itens" class="form"></div>
       <div><button type="button" id="mais">+ Outro produto</button></div>
       <div class="duas">
@@ -234,6 +243,8 @@ function formVenda(origem) {
       <div class="total"><span id="taxa"></span><strong id="total" aria-live="polite"></strong></div>`;
 
   const form = abrirJanela(origem ? "Corrigir venda" : "Nova venda", corpo, async form => {
+    const semTamanho = [...form.querySelectorAll("#itens .item")].find(l => !l.dataset.escolhido && acharNome(l.querySelector("input").value));
+    if (semTamanho) throw new Error(`escolha o tamanho de ${semTamanho.querySelector("input").value}`);
     const lista = lerItens();
     const data = form.data.value;
     await Dados.salvarVenda({
@@ -260,10 +271,8 @@ function formVenda(origem) {
   };
   const lerItens = () => [...itens.children].map(l => {
     const [p, q, u] = l.querySelectorAll("input");
-    const cadastro = produtos.find(x => chaveProduto(x) === p.value);
     const quantidade = numero(q.value), unitario = numero(u.value);
-    return { produto: cadastro?.nome || p.value.trim(), tipo: cadastro?.tipo || l.dataset.tipo || "",
-      tamanho: cadastro?.tamanho || l.dataset.tamanho || "", quantidade, unitario,
+    return { produto: acharNome(p.value) || p.value.trim(), tipo: l.dataset.tipo, tamanho: l.dataset.tamanho, quantidade, unitario,
       total: Math.round(quantidade * unitario * 100) / 100 };
   });
   const somar = () => {
@@ -276,14 +285,59 @@ function formVenda(origem) {
     l.className = "item";
     l.dataset.tipo = i.tipo || "";
     l.dataset.tamanho = i.tamanho || "";
-    const nome = i.produto_nome ? chaveProduto({ nome: i.produto_nome, tamanho: i.tamanho, tipo: i.tipo }) : "";
-    l.innerHTML = `<label>Produto<input list="produtos" required autocomplete="off" value="${esc(nome)}"></label>
+    if (i.produto_nome) l.dataset.escolhido = "1";
+    l.innerHTML = `<label>Produto<input list="produtos" required autocomplete="off" value="${esc(i.produto_nome)}"></label>
       <label>Qtd.<input inputmode="decimal" required value="${i.quantidade ?? 1}"></label>
       <label>Preço un.<input inputmode="decimal" required value="${i.valor_unitario ?? ""}"></label>
-      <button type="button" class="leve" aria-label="Remover produto">✕</button>`;
+      <button type="button" class="leve tirar" aria-label="Remover produto">✕</button>
+      <div class="tamanhos" role="group" aria-label="Tamanho"></div>`;
     const [p, , u] = l.querySelectorAll("input");
-    p.onchange = () => { const c = produtos.find(x => chaveProduto(x) === p.value); if (c) u.value = c.preco; somar(); };
-    l.querySelector("button").onclick = () => { if (itens.children.length > 1) { l.remove(); somar(); } };
+    const area = l.querySelector(".tamanhos");
+    const escolher = v => {
+      l.dataset.tipo = v.tipo || "";
+      l.dataset.tamanho = v.tamanho || "";
+      l.dataset.escolhido = "1";
+      u.value = v.preco;
+      mostrar();
+      somar();
+    };
+    const mostrar = () => {
+      area.innerHTML = "";
+      const todos = porNome.get(acharNome(p.value)) || [];
+      const marcado = v => Boolean(l.dataset.escolhido) && (v.tipo || "") === l.dataset.tipo && (v.tamanho || "") === l.dataset.tamanho;
+      // Só os seis mais vendidos de cara; o resto fica atrás do "mais".
+      const visiveis = l.dataset.mais || todos.length <= 7 ? todos : todos.filter((v, n) => n < 6 || marcado(v));
+      for (const v of visiveis) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = [v.tipo, v.tamanho].filter(Boolean).join(" ") || "Único";
+        b.setAttribute("aria-pressed", marcado(v));
+        b.onclick = () => escolher(v);
+        area.append(b);
+      }
+      if (visiveis.length < todos.length) {
+        const mais = document.createElement("button");
+        mais.type = "button";
+        mais.className = "leve";
+        mais.textContent = `+ ${todos.length - visiveis.length} tamanhos`;
+        mais.onclick = () => { l.dataset.mais = "1"; mostrar(); };
+        area.append(mais);
+      }
+    };
+    // Trocar o produto limpa o tamanho; se só houver um, já fica escolhido.
+    let anterior = acharNome(p.value);
+    p.oninput = () => {
+      const nome = acharNome(p.value);
+      if (nome === anterior) return;
+      anterior = nome;
+      delete l.dataset.escolhido;
+      delete l.dataset.mais;
+      l.dataset.tipo = l.dataset.tamanho = u.value = "";
+      const opcoes = porNome.get(nome) || [];
+      if (opcoes.length === 1) escolher(opcoes[0]); else mostrar();
+    };
+    l.querySelector(".tirar").onclick = () => { if (itens.children.length > 1) { l.remove(); somar(); } };
+    mostrar();
     itens.append(l);
   };
   (origem?.itens || [{}]).forEach(linha);
@@ -314,22 +368,21 @@ function listaVendas(main) {
   comBusca(main, "Vendas", "busca", (area, termo) => {
     const noPeriodo = new RegExp(`^${periodo()}-`);
     const lista = db.vendas
-      .filter(v => noPeriodo.test(v.data))
+      .filter(v => !v.cancelada && noPeriodo.test(v.data))
       .filter(v => !termo || `${v.cliente_nome} ${codigos.get(v.cliente_id)} ${dataBR(v.data)} ${v.itens.map(i => i.produto_nome).join(" ")}`.toLowerCase().includes(termo))
       .sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id);
-    const validas = lista.filter(v => !v.cancelada);
-    area.innerHTML = `<p><small>${validas.length} venda(s), total de <b>${reais(soma(validas, totalVenda))}</b></small></p>
+    area.innerHTML = `<p><small>${lista.length} venda(s), total de <b>${reais(soma(lista, totalVenda))}</b></small></p>
       <table><tr><th>Data</th><th>Cliente e produtos</th><th class="n">Total</th><th></th></tr>
-      ${lista.slice(0, 100).map(v => `<tr class="${v.cancelada ? "cancelada" : ""}"><td>${dataBR(v.data)}</td>
+      ${lista.slice(0, 100).map(v => `<tr><td>${dataBR(v.data)}</td>
         <td><b>${esc(v.cliente_nome)}</b><br><small>${v.itens.map(i => esc(`${Number(i.quantidade)}× ${i.produto_nome} ${i.tamanho}`)).join(", ")}</small></td>
         <td class="n">${reais(totalVenda(v))}<br><small>${esc(v.forma_pagamento)}</small></td>
-        <td class="n">${v.cancelada ? "" : `<button class="leve" data-corrigir="${v.id}">Corrigir</button><button class="leve" data-cancelar="${v.id}">Cancelar</button>`}</td></tr>`).join("")
+        <td class="n"><button class="leve" data-corrigir="${v.id}">Corrigir</button><button class="leve" data-cancelar="${v.id}">Cancelar</button></td></tr>`).join("")
         || `<tr><td colspan="4">Nenhuma venda neste período.</td></tr>`}
       </table>${lista.length > 100 ? `<p><small>Mostrando as 100 mais recentes de ${lista.length}. Use a busca.</small></p>` : ""}`;
     for (const b of area.querySelectorAll("[data-corrigir]"))
       b.onclick = () => formVenda(db.vendas.find(v => v.id === Number(b.dataset.corrigir)));
     for (const b of area.querySelectorAll("[data-cancelar]"))
-      b.onclick = () => confirmar("Cancelar venda", "Cancelar esta venda? Ela sai dos totais.", "Cancelar venda",
+      b.onclick = () => confirmar("Cancelar venda", "Cancelar esta venda? Ela sai da lista e dos totais.", "Cancelar venda",
         () => Dados.cancelarVenda(Number(b.dataset.cancelar)));
   }, `${seletor("mesVenda", "Mês", [[0, "Todos os meses"], ...MESES.map((n, i) => [i + 1, n])], filtro.mesVenda)}
       ${seletor("anoVenda", "Ano", [[0, "Todos os anos"], ...anos.map(a => [a, a])], filtro.anoVenda)}
@@ -393,15 +446,33 @@ function formCliente(c) {
 }
 
 function listaProdutos(main) {
+  filtro.abertos ??= new Set();
   comBusca(main, "Produtos", "buscaProduto", (area, termo) => {
-    const lista = db.produtos.filter(p => chaveProduto(p).toLowerCase().includes(termo))
+    const lista = db.produtos.filter(p => (filtro.inativos || p.ativo) && chaveProduto(p).toLowerCase().includes(termo))
       .sort((a, b) => chaveProduto(a).localeCompare(chaveProduto(b)));
-    area.innerHTML = `<table><tr><th>Produto</th><th>Tamanho</th><th>Tipo</th><th class="n">Preço</th><th class="n">Custo</th><th class="n">Margem</th><th></th></tr>
-      ${lista.map(p => `<tr><td>${esc(p.nome)}${p.ativo ? "" : " <small>(inativo)</small>"}</td><td>${esc(p.tamanho)}</td><td>${esc(p.tipo)}</td>
-        <td class="n">${reais(Number(p.preco))}</td><td class="n">${p.custo == null ? "—" : reais(Number(p.custo))}</td>
-        <td class="n">${p.custo == null || !Number(p.preco) ? "—" : `${Math.round((1 - p.custo / p.preco) * 100)}%`}</td>
-        <td class="n"><button class="leve" data-custo="${p.id}">Custo</button><button class="leve" data-editar="${p.id}">Editar</button>
-        <button class="leve" data-ativo="${p.id}">${p.ativo ? "Desativar" : "Ativar"}</button></td></tr>`).join("")}</table>`;
+    const grupos = new Map();
+    for (const p of lista) grupos.set(p.nome, [...(grupos.get(p.nome) || []), p]);
+    const linha = p => `<tr><td class="filho">${esc([p.tipo, p.tamanho].filter(Boolean).join(" ") || "Único")}${p.ativo ? "" : " <small>(inativo)</small>"}</td>
+      <td class="n">${reais(Number(p.preco))}</td><td class="n">${p.custo == null ? "—" : reais(Number(p.custo))}</td>
+      <td class="n">${p.custo == null || !Number(p.preco) ? "—" : `${Math.round((1 - p.custo / p.preco) * 100)}%`}</td>
+      <td class="n"><button class="leve" data-custo="${p.id}">Custo</button><button class="leve" data-editar="${p.id}">Editar</button>
+      <button class="leve" data-ativo="${p.id}">${p.ativo ? "Desativar" : "Ativar"}</button></td></tr>`;
+    const inativos = db.produtos.filter(p => !p.ativo).length;
+    area.innerHTML = `<p><small>${grupos.size} produto(s). Toque no nome para ver os tamanhos.</small>
+        ${inativos ? `<button class="leve" id="inativos">${filtro.inativos ? "Esconder" : "Mostrar"} desativados (${inativos})</button>` : ""}</p>
+      <table><tr><th>Produto</th><th class="n">Preço</th><th class="n">Custo</th><th class="n">Margem</th><th></th></tr>
+      ${[...grupos].map(([nome, itens]) => {
+        const aberto = Boolean(termo) || filtro.abertos.has(nome);
+        return `<tr><td colspan="5"><button class="grupo" data-grupo="${esc(nome)}" aria-expanded="${aberto}">${aberto ? "▾" : "▸"} <b>${esc(nome)}</b> <small>${itens.length} ${itens.length > 1 ? "tamanhos" : "tamanho"}</small></button></td></tr>${aberto ? itens.map(linha).join("") : ""}`;
+      }).join("") || `<tr><td colspan="5">Nenhum produto.</td></tr>`}</table>`;
+    for (const b of area.querySelectorAll("[data-grupo]"))
+      b.onclick = () => {
+        const nome = b.dataset.grupo;
+        if (!filtro.abertos.delete(nome)) filtro.abertos.add(nome);
+        desenhar();
+      };
+    const verInativos = area.querySelector("#inativos");
+    if (verInativos) verInativos.onclick = () => { filtro.inativos = !filtro.inativos; desenhar(); };
     const achar = id => db.produtos.find(x => x.id === Number(id));
     for (const b of area.querySelectorAll("[data-editar]"))
       b.onclick = () => formProduto(achar(b.dataset.editar));
