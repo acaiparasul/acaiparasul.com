@@ -56,8 +56,7 @@
     async salvarProspecto(id, campos) {
       ok(id ? await sb.from("prospectos").update(campos).eq("id", id) : await sb.from("prospectos").insert(campos));
     },
-    async salvarFicha(id, campos, insumos) {
-      ok(await sb.from("insumos").upsert(insumos, { onConflict: "nome" }));
+    async salvarFicha(id, campos) {
       ok(await sb.from("produtos").update(campos).eq("id", id));
     },
     async importarGestao(a) {
@@ -132,8 +131,7 @@
     async incluirContas(lista) { for (const c of lista) memoria.contas.push({ ...c, id: Math.max(0, ...memoria.contas.map(x => x.id)) + 1 }); },
     async salvarConta(id, campos) { Object.assign(memoria.contas.find(x => x.id === id), campos); },
     async excluirConta(id) { memoria.contas = memoria.contas.filter(x => x.id !== id); },
-    async salvarFicha(id, campos, insumos) {
-      for (const n of insumos) memoria.insumos = [...memoria.insumos.filter(i => i.nome !== n.nome), n];
+    async salvarFicha(id, campos) {
       Object.assign(memoria.produtos.find(x => x.id === id), campos);
     },
     async salvarMetas(lista) {

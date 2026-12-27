@@ -1,35 +1,35 @@
-// Ficha de custo por produto. Usa as funções comuns de app.js.
-const acharInsumo = nome => db.insumos?.find(i => i.nome.toLowerCase() === nome.trim().toLowerCase());
+// Ficha de custo por produto, como na planilha: item, quantidade e valor.
+// Usa as funções comuns de app.js.
 const centavos = n => Math.round(n * 100) / 100;
+const decimal = v => String(v ?? "").replace(".", ",");
+const emReais = v => v === "" || v == null ? "" : Number(v).toFixed(2).replace(".", ",");
 
-function custoDaFicha(ficha, preco) {
-  const itens = soma(ficha.itens, i => i.qtd * (acharInsumo(i.nome)?.preco || 0));
-  return centavos(itens + preco * (Number(ficha.imposto || 0) + Number(ficha.vendedor || 0)) / 100);
+// Fichas salvas no formato antigo viram linhas com valor.
+function linhasDaFicha(ficha, preco) {
+  const linhas = (ficha?.itens || []).map(i => {
+    if (i.valor !== undefined) return i;
+    const c = db.insumos?.find(x => x.nome.toLowerCase() === i.nome.toLowerCase());
+    return { nome: i.nome, qtd: `${decimal(i.qtd)} ${c?.unidade || ""}`.trim(), valor: centavos(i.qtd * (c?.preco || 0)) };
+  });
+  for (const [campo, nome] of [["imposto", "Imposto"], ["vendedor", "Vendedor"]])
+    if (Number(ficha?.[campo])) linhas.push({ nome, qtd: `${decimal(ficha[campo])}%`, valor: centavos(preco * ficha[campo] / 100) });
+  return linhas;
 }
 
-// Quem tem ficha usa o custo calculado com os preços de hoje.
+// Quem tem ficha usa a soma dela como custo.
 function aplicarFichas() {
-  if (!db.insumos) return;
-  for (const p of db.produtos) if (p.ficha) p.custo = custoDaFicha(p.ficha, Number(p.preco));
+  for (const p of db.produtos) if (p.ficha) p.custo = centavos(soma(linhasDaFicha(p.ficha, Number(p.preco)), i => i.valor));
 }
 
 function formCusto(p) {
-  if (!db.insumos) return avisar("Falta rodar o código das fichas de custo no Supabase.");
-  const num = v => String(v ?? "").replace(".", ",");
   const comFicha = db.produtos.filter(x => x.ficha && x.id !== p.id).sort((a, b) => chaveProduto(a).localeCompare(chaveProduto(b)));
   const corpo = `
     <p><b>${esc(chaveProduto(p))}</b></p>
     ${comFicha.length ? `<label>Começar copiando a ficha de<select id="copiar"><option value="">—</option>${comFicha.map(x => `<option value="${x.id}">${esc(chaveProduto(x))}</option>`).join("")}</select></label>` : ""}
-    <datalist id="insumos">${db.insumos.map(i => `<option value="${esc(i.nome)}">`).join("")}</datalist>
-    <div class="ficha"><div class="insumo cab"><span>Item</span><span>Quantidade</span><span>Unidade</span><span>Preço da unidade</span><span class="n">Custo</span><span></span></div>
+    <div class="ficha"><div class="insumo cab"><span>Item</span><span>Quantidade</span><span>Valor (R$)</span><span></span></div>
       <div id="linhas"></div></div>
     <div><button type="button" id="mais-item">+ Adicionar item</button></div>
-    <p><small>O preço de um item vale para todas as fichas que usam esse item.</small></p>
-    <div class="duas">
-      ${campo("Imposto (% da venda)", "imposto", num(p.ficha?.imposto ?? 0), 'inputmode="decimal"')}
-      ${campo("Vendedor (% da venda)", "vendedor", num(p.ficha?.vendedor ?? 0), 'inputmode="decimal"')}
-      ${campo("Preço de venda (R$)", "preco", num(p.preco), 'inputmode="decimal" required')}
-    </div>
+    ${campo("Preço de venda (R$)", "preco", decimal(p.preco), 'inputmode="decimal" required')}
     <input type="range" id="regua" min="0" step="0.1" aria-label="Ajustar preço de venda">
     <div class="resumo" aria-live="polite">
       <div><small>Custo</small><strong id="r-custo"></strong></div>
@@ -42,36 +42,20 @@ function formCusto(p) {
       <p>Preço sugerido: <b id="sugerido"></b> <button type="button" id="usar">Usar este preço</button></p></div>`;
 
   const form = abrirJanela("Custo do produto", corpo, async () => {
-    const linhas = ler().filter(l => l.nome);
-    if (!linhas.length) throw new Error("adicione ao menos um item");
-    const precos = new Map(linhas.map(l => {
-      const nome = acharInsumo(l.nome)?.nome || l.nome;
-      return [nome, { nome, unidade: l.unidade || "un", preco: l.preco }];
-    }));
-    const ficha = { itens: linhas.map(l => ({ nome: acharInsumo(l.nome)?.nome || l.nome, qtd: l.qtd })),
-      imposto: numero(form.imposto.value), vendedor: numero(form.vendedor.value) };
-    const preco = numero(form.preco.value);
-    await Dados.salvarFicha(p.id, { preco, ficha, custo: resultado().custo }, [...precos.values()]);
+    const itens = ler().filter(l => l.nome);
+    if (!itens.length) throw new Error("adicione ao menos um item");
+    await Dados.salvarFicha(p.id, { preco: numero(form.preco.value), ficha: { itens }, custo: centavos(soma(itens, l => l.valor)) });
     return () => avisar("Custo salvo.");
   });
 
   const $ = s => form.querySelector(s);
   const ler = () => [...$("#linhas").children].map(l => {
-    const [nome, qtd, unidade, preco] = l.querySelectorAll("input");
-    return { nome: nome.value.trim(), qtd: numero(qtd.value), unidade: unidade.value.trim(), preco: numero(preco.value) };
+    const [nome, qtd, valor] = l.querySelectorAll("input");
+    return { nome: nome.value.trim(), qtd: qtd.value.trim(), valor: numero(valor.value) };
   });
-  const resultado = () => {
-    const itens = soma(ler(), l => l.qtd * l.preco);
-    const taxas = (numero(form.imposto.value) + numero(form.vendedor.value)) / 100;
-    const preco = numero(form.preco.value);
-    return { itens, taxas, preco, custo: centavos(itens + preco * taxas) };
-  };
   const calcular = () => {
-    const { itens, taxas, preco, custo } = resultado();
-    for (const l of $("#linhas").children) {
-      const [, qtd, , unit] = l.querySelectorAll("input");
-      l.querySelector(".n").textContent = reais(numero(qtd.value) * numero(unit.value));
-    }
+    const custo = centavos(soma(ler(), l => l.valor));
+    const preco = numero(form.preco.value);
     const lucro = preco - custo;
     $("#r-custo").textContent = reais(custo);
     $("#r-lucro").textContent = reais(lucro);
@@ -80,42 +64,36 @@ function formCusto(p) {
     const parte = preco ? Math.min(100, custo / preco * 100) : 100;
     $("#b-custo").style.width = `${parte}%`;
     $("#b-lucro").style.width = `${100 - parte}%`;
-    const livre = 1 - taxas - numero($("#alvo").value) / 100;
-    $("#sugerido").textContent = livre > 0 ? reais(itens / livre) : "—";
-    $("#usar").dataset.preco = livre > 0 ? centavos(itens / livre) : "";
+    const livre = 1 - numero($("#alvo").value) / 100;
+    const sugerido = livre > 0 ? centavos(custo / livre) : "";
+    $("#sugerido").textContent = sugerido === "" ? "—" : reais(sugerido);
+    $("#usar").dataset.preco = sugerido;
     const regua = $("#regua");
-    regua.max = Math.ceil(Math.max(preco, itens * 4, 10));
+    regua.max = Math.ceil(Math.max(preco, custo * 4, 10));
     regua.value = preco;
   };
   const linha = (i = {}) => {
-    const cadastro = i.nome ? acharInsumo(i.nome) : null;
     const l = document.createElement("div");
     l.className = "insumo";
-    l.innerHTML = `<input list="insumos" aria-label="Item" placeholder="Item" value="${esc(i.nome)}">
-      <input inputmode="decimal" aria-label="Quantidade" value="${num(i.qtd ?? 1)}">
-      <input aria-label="Unidade" value="${esc(cadastro?.unidade || "un")}">
-      <input inputmode="decimal" aria-label="Preço da unidade" value="${num(cadastro ? Number(cadastro.preco) : "")}">
-      <span class="n"></span><button type="button" class="leve" aria-label="Remover item">✕</button>`;
-    const [nome, , unidade, preco] = l.querySelectorAll("input");
-    // Item já conhecido traz a unidade e o preço.
-    nome.onchange = () => { const c = acharInsumo(nome.value); if (c) { unidade.value = c.unidade; preco.value = num(Number(c.preco)); calcular(); } };
+    l.innerHTML = `<input aria-label="Item" placeholder="Item" value="${esc(i.nome)}">
+      <input aria-label="Quantidade" placeholder="Qtd." value="${esc(i.qtd)}">
+      <input inputmode="decimal" aria-label="Valor em reais" placeholder="R$" value="${emReais(i.valor)}">
+      <button type="button" class="leve" aria-label="Remover item">✕</button>`;
     l.querySelector("button").onclick = () => { l.remove(); calcular(); };
     $("#linhas").append(l);
   };
+  const preencher = itens => { $("#linhas").innerHTML = ""; (itens.length ? itens : [{}]).forEach(linha); };
 
-  (p.ficha?.itens?.length ? p.ficha.itens : [{}]).forEach(linha);
+  preencher(linhasDaFicha(p.ficha, Number(p.preco)));
   form.oninput = calcular;
   $("#mais-item").onclick = () => { linha(); calcular(); $("#linhas").lastChild.querySelector("input").focus(); };
-  $("#regua").oninput = e => { form.preco.value = num(Number(e.target.value)); };
-  $("#usar").onclick = e => { if (e.target.dataset.preco) { form.preco.value = num(Number(e.target.dataset.preco)); calcular(); } };
+  $("#regua").oninput = e => { form.preco.value = decimal(Number(e.target.value)); };
+  $("#usar").onclick = e => { if (e.target.dataset.preco) { form.preco.value = decimal(Number(e.target.dataset.preco)); calcular(); } };
   const copiar = $("#copiar");
   if (copiar) copiar.onchange = () => {
     const origem = db.produtos.find(x => x.id === Number(copiar.value));
     if (!origem) return;
-    $("#linhas").innerHTML = "";
-    origem.ficha.itens.forEach(linha);
-    form.imposto.value = num(origem.ficha.imposto);
-    form.vendedor.value = num(origem.ficha.vendedor);
+    preencher(linhasDaFicha(origem.ficha, Number(origem.preco)));
     calcular();
   };
   calcular();
