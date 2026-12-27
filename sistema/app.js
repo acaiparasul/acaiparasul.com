@@ -207,6 +207,24 @@ const cartaoAnos = (id, titulo, series, formato) => `<div class="cartao" id="${i
   <details><summary>Ver em tabela</summary><table><tr><th>Mês</th>${series.map(s => `<th class="n">${s.ano}</th>`).join("")}</tr>
     ${MESES.map((n, i) => `<tr><td>${n}</td>${series.map(s => `<td class="n">${s.valores[i] === null ? "—" : formato(s.valores[i])}</td>`).join("")}</tr>`).join("")}</table></details></div>`;
 
+// Nomes que ele usa quando não sabe quem é o cliente: ficam fora da conta de novos e retornos.
+const semNome = nome => ["andre", "cliente", "cliente na loja"].includes(semAcento(nome).trim());
+// Dias em que cada cliente comprou (duas vendas no mesmo dia contam como uma vinda).
+function vindasPorCliente(ignorar) {
+  const dias = new Map();
+  for (const v of db.vendas) if (!v.cancelada && v.id !== ignorar && !semNome(v.cliente_nome))
+    dias.set(v.cliente_id, (dias.get(v.cliente_id) || new Set()).add(v.data));
+  return new Map([...dias].map(([id, d]) => [id, [...d].sort()]));
+}
+const vezes = n => `${n} ${n === 1 ? "vez" : "vezes"}`;
+// Ex.: "Voltou 4 vezes · a cada 20 dias" (média entre as vindas). Uma vinda só: "Comprou uma vez".
+function resumoRetorno(d) {
+  if (!d?.length) return "";
+  if (d.length === 1) return "Comprou uma vez";
+  const media = Math.round((new Date(d.at(-1)) - new Date(d[0])) / 864e5 / (d.length - 1));
+  return `Voltou ${vezes(d.length - 1)} · a cada ${media} ${media === 1 ? "dia" : "dias"}`;
+}
+
 function painel(main) {
   const validas = db.vendas.filter(v => !v.cancelada);
   if (!validas.length && !Dados.demo) return telaImportar(main);
@@ -234,6 +252,13 @@ function painel(main) {
   });
   const emReais = evolucao(totalVenda), emUnidades = evolucao(v => soma(v.itens, i => i.quantidade));
   const unidades = n => `${n.toLocaleString("pt-BR")} un.`;
+  // Novo: primeira compra da vida foi neste mês. Retorno: já tinha comprado antes do mês.
+  const vindas = vindasPorCliente(), inicio = `${ano}-${mm}-01`;
+  const noMes = [...new Set(vm.filter(v => !semNome(v.cliente_nome)).map(v => v.cliente_id))];
+  const retornaram = noMes.filter(id => vindas.get(id)[0] < inicio).length, novos = noMes.length - retornaram;
+  const anonimas = vm.filter(v => semNome(v.cliente_nome)).length;
+  const nomeDe = new Map(db.clientes.map(c => [c.id, c.nome]));
+  const voltas = [...vindas].map(([id, d]) => ({ nome: nomeDe.get(id), n: d.slice(1).filter(x => x.startsWith(`${ano}-`)).length })).filter(x => x.n);
 
   main.innerHTML = `<div class="topo"><h1>Faturamento</h1><div class="filtros">
       <select id="mes" aria-label="Mês">${MESES.map((n, i) => `<option value="${i + 1}" ${i + 1 === mes ? "selected" : ""}>${n}</option>`).join("")}</select>
@@ -244,6 +269,8 @@ function painel(main) {
       <div class="cartao"><small>Faturamento no ano</small><strong>${reais(acumulado(ano))}</strong><em>${variacao(acumulado(ano), acumulado(ano - 1))}</em></div>
       <div class="cartao"><small>Vendas no mês</small><strong>${vm.length}</strong><em>${variacao(vm.length, vmAntes.length)}</em></div>
       <div class="cartao"><small>Ticket médio no mês</small><strong>${reais(vm.length ? fatMes / vm.length : 0)}</strong><em>por venda</em></div>
+      <div class="cartao"><small>Clientes novos no mês</small><strong>${novos}</strong><em>primeira compra</em></div>
+      <div class="cartao"><small>Clientes que voltaram no mês</small><strong>${retornaram}</strong><em>${noMes.length ? `${Math.round(retornaram / noMes.length * 100)}% dos clientes do mês` : "—"}${anonimas ? ` · ${anonimas} venda(s) sem nome` : ""}</em></div>
     </div>
     <div class="cartao" style="margin-bottom:12px"><h2>Faturamento por mês</h2>
       <div class="legenda"><span><i style="background:var(--serie2)"></i>${ano - 1}</span><span><i style="background:var(--serie1)"></i>${ano}</span></div>
@@ -259,6 +286,7 @@ function painel(main) {
       <div class="cartao"><h2>Top 10 produtos que mais venderam</h2><p class="sub">Em valor vendido, em ${ano}</p>${ranking(doAno(ano).flatMap(v => v.itens), i => [i.produto_nome, i.tamanho].filter(Boolean).join(" · "), i => i.valor_total, 10)}</div>
       <div class="cartao"><h2>Top 10 produtos que mais saíram</h2><p class="sub">Em quantidade de unidades, em ${ano}</p>${ranking(doAno(ano).flatMap(v => v.itens), i => [i.produto_nome, i.tamanho].filter(Boolean).join(" · "), i => i.quantidade, 10, n => `${n.toLocaleString("pt-BR")} un.`)}</div>
       <div class="cartao"><h2>Top 10 clientes que mais compraram</h2><p class="sub">Em valor comprado, em ${ano}</p>${ranking(doAno(ano), v => v.cliente_nome, totalVenda, 10)}</div>
+      <div class="cartao"><h2>Top 10 clientes que mais voltaram</h2><p class="sub">Quantas vezes voltaram em ${ano}</p>${ranking(voltas, x => x.nome, x => x.n, 10, vezes)}</div>
       <div class="cartao"><h2>Como os clientes mais pagaram</h2><p class="sub">Em valor, em ${ano}</p>${ranking(doAno(ano), v => v.forma_pagamento || "Não informado", totalVenda)}</div>
     </div>
     ${cartaoAnos("anos-reais", "Vendas ano a ano, em reais", emReais, reais)}
@@ -308,6 +336,7 @@ function formVenda(origem) {
   const corpo = `
       <div class="duas">
         <div><label>Cliente (nome ou código)<input name="cliente" required autocomplete="off" value="${esc(origem?.cliente_nome)}"></label>
+          <small id="retorno" aria-live="polite"></small>
           <button type="button" class="leve" id="cliente-na-venda">+ Cadastrar cliente novo</button></div>
         <label>Data<input name="data" type="date" required value="${origem?.data || hoje()}"></label>
       </div>
@@ -429,6 +458,17 @@ function formVenda(origem) {
   (origem?.itens || [{}]).forEach(linha);
   somar();
   form.oninput = somar;
+  // Diz se o cliente escolhido é novo ou retorno, contando as vindas antes da data da venda.
+  const situacao = () => {
+    const nome = form.cliente.value.trim(), alvo = main.querySelector("#retorno");
+    const c = db.clientes.find(x => x.nome.toLowerCase() === nome.toLowerCase());
+    if (!nome || semNome(nome)) return void (alvo.textContent = "");
+    const antes = (c && vindasPorCliente(origem?.id).get(c.id) || []).filter(d => d < form.data.value);
+    alvo.textContent = antes.length ? `Retorno: já veio ${vezes(antes.length)}, a última em ${dataBR(antes.at(-1))}` : "Cliente novo";
+  };
+  form.addEventListener("change", situacao);
+  form.cliente.addEventListener("input", () => { main.querySelector("#retorno").textContent = ""; });
+  situacao();
   form.cliente.onchange = () => {
     const c = db.clientes.find(x => x.codigo && x.codigo.toLowerCase() === form.cliente.value.trim().toLowerCase() && x.codigo !== "APS00000");
     const nome = c?.nome || acharIgual(db.clientes.map(x => x.nome), form.cliente.value);
@@ -443,6 +483,7 @@ function formVenda(origem) {
     formCliente(null, jaExiste ? "" : digitado, (novo, jaEra) => {
       if (!jaEra) paraSugerir.push({ valor: novo.nome, extra: novo.codigo });
       form.cliente.value = novo.nome;
+      situacao();
     });
   };
   main.querySelector("#mais").onclick = () => { linha(); itens.lastChild.querySelector("input").focus(); };
@@ -497,10 +538,13 @@ function listaClientes(main) {
     r.total += totalVenda(v); r.vezes++; if (v.data > r.ultima) r.ultima = v.data;
     resumo.set(v.cliente_id, r);
   }
+  const vindas = vindasPorCliente();
+  filtro.retorno ??= "todos";
+  const passa = c => filtro.retorno === "todos" || (filtro.retorno === "voltaram" ? vindas.get(c.id)?.length > 1 : vindas.get(c.id)?.length === 1);
   let observador;
   comBusca(main, "Clientes", "buscaCliente", (area, termo) => {
     observador?.disconnect();
-    const lista = db.clientes.filter(c => semAcento(`${c.nome} ${c.codigo || ""}`).includes(termo))
+    const lista = db.clientes.filter(c => passa(c) && semAcento(`${c.nome} ${c.codigo || ""}`).includes(termo))
       .sort((a, b) => !a.codigo - !b.codigo || (a.codigo || "").localeCompare(b.codigo || "") || a.nome.localeCompare(b.nome));
     area.innerHTML = `<p><small>${lista.length} cliente(s)</small></p>
       <table><thead><tr><th>Código</th><th>Cliente</th><th>Última compra</th><th class="n">Compras</th><th class="n">Total</th><th></th></tr></thead><tbody></tbody></table>
@@ -509,7 +553,7 @@ function listaClientes(main) {
     let mostrados = 0;
     // Entram mais clientes quando a rolagem chega perto do fim.
     const mais = () => {
-      corpo.insertAdjacentHTML("beforeend", lista.slice(mostrados, mostrados += 60).map(c => { const r = resumo.get(c.id); return `<tr><td>${esc(c.codigo || "—")}</td><td><b>${esc(c.nome)}</b><br><small>${esc(c.contato)}</small></td>
+      corpo.insertAdjacentHTML("beforeend", lista.slice(mostrados, mostrados += 60).map(c => { const r = resumo.get(c.id); return `<tr><td>${esc(c.codigo || "—")}</td><td><b>${esc(c.nome)}</b><br><small>${esc([c.contato, resumoRetorno(vindas.get(c.id))].filter(Boolean).join(" · "))}</small></td>
         <td>${r ? dataBR(r.ultima) : "—"}</td><td class="n">${r ? `<button class="leve" data-compras="${c.id}" aria-label="Ver compras de ${esc(c.nome)}"><u>${r.vezes}</u></button>` : 0}</td><td class="n">${reais(r?.total)}</td>
         <td class="n"><button class="leve" data-id="${c.id}">Editar</button></td></tr>`; }).join(""));
     };
@@ -527,7 +571,10 @@ function listaClientes(main) {
       const h = e.target.closest("[data-compras]");
       if (h) verCompras(db.clientes.find(x => x.id === Number(h.dataset.compras)));
     };
-  }, `<button class="principal" id="novo-cliente">+ Cliente</button>`, "Buscar por nome ou código");
+  }, `<select id="retorno-filtro" aria-label="Novos ou retorno">${[["todos", "Todos"], ["voltaram", "Já voltaram"], ["uma", "Compraram só uma vez"]]
+      .map(([v, n]) => `<option value="${v}" ${filtro.retorno === v ? "selected" : ""}>${n}</option>`).join("")}</select>
+    <button class="principal" id="novo-cliente">+ Cliente</button>`, "Buscar por nome ou código");
+  main.querySelector("#retorno-filtro").onchange = e => { filtro.retorno = e.target.value; desenhar(); };
   main.querySelector("#novo-cliente").onclick = () => formCliente();
 }
 
@@ -536,7 +583,8 @@ function verCompras(c) {
   const vendas = db.vendas.filter(v => v.cliente_id === c.id && !v.cancelada).sort((a, b) => b.data.localeCompare(a.data));
   const itens = vendas.flatMap(v => v.itens.map(i => ({ data: v.data, ...i })));
   const janela = abrirJanela(`Compras de ${c.nome}`,
-    `<p><small>${esc(c.codigo || "")} · ${vendas.length} compra(s) · ${reais(soma(itens, i => Number(i.valor_total)))}</small></p>
+    `<p><small>${esc(c.codigo || "")} · ${vendas.length} compra(s) · ${reais(soma(itens, i => Number(i.valor_total)))}</small>
+      ${semNome(c.nome) || !vendas.length ? "" : `<br><small>Cliente desde ${dataBR(vendas.at(-1).data)} · ${resumoRetorno(vindasPorCliente().get(c.id))}</small>`}</p>
      <div class="rolagem"><table class="historico"><thead><tr><th>Data</th><th>Produto</th><th class="n">Qtd.</th><th class="n">Valor</th></tr></thead><tbody>
      ${itens.map(i => `<tr><td>${dataBR(i.data).slice(0, 6)}${i.data.slice(2, 4)}</td><td>${esc(i.produto_nome)}<br><small>${esc([i.tipo, i.tamanho].filter(Boolean).join(" "))}</small></td>
        <td class="n">${Number(i.quantidade).toLocaleString("pt-BR")}</td><td class="n">${reais(Number(i.valor_total))}</td></tr>`).join("")}
