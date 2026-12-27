@@ -265,7 +265,8 @@ function formVenda(origem) {
 
   const corpo = `
       <div class="duas">
-        <label>Cliente (nome ou código)<input name="cliente" required autocomplete="off" value="${esc(origem?.cliente_nome)}"></label>
+        <div><label>Cliente (nome ou código)<input name="cliente" required autocomplete="off" value="${esc(origem?.cliente_nome)}"></label>
+          <button type="button" class="leve" id="cliente-na-venda">+ Cadastrar cliente novo</button></div>
         <label>Data<input name="data" type="date" required value="${origem?.data || hoje()}"></label>
       </div>
       <div id="itens" class="form"></div>
@@ -384,7 +385,17 @@ function formVenda(origem) {
     const nome = c?.nome || acharIgual(db.clientes.map(x => x.nome), form.cliente.value);
     if (nome) form.cliente.value = nome;
   };
-  sugerir(form.cliente, db.clientes.map(x => ({ valor: x.nome, extra: x.codigo })));
+  const paraSugerir = db.clientes.map(x => ({ valor: x.nome, extra: x.codigo }));
+  sugerir(form.cliente, paraSugerir);
+  // Abre o cadastro por cima da venda e devolve o cliente já escolhido, sem perder o que foi digitado.
+  main.querySelector("#cliente-na-venda").onclick = () => {
+    const digitado = form.cliente.value.trim();
+    const jaExiste = acharIgual(db.clientes.map(x => x.nome), digitado);
+    formCliente(null, jaExiste ? "" : digitado, novo => {
+      paraSugerir.push({ valor: novo.nome, extra: novo.codigo });
+      form.cliente.value = novo.nome;
+    });
+  };
   main.querySelector("#mais").onclick = () => { linha(); itens.lastChild.querySelector("input").focus(); };
 }
 
@@ -469,17 +480,21 @@ function listaClientes(main) {
   main.querySelector("#novo-cliente").onclick = () => formCliente();
 }
 
-function formCliente(c) {
+function formCliente(c, sugestao = "", aoCriar) {
   abrirJanela(c ? `Editar cliente ${c.codigo || ""}` : "Novo cliente",
     `${c ? "" : "<p><small>O código é gerado automaticamente.</small></p>"}
-     ${campo("Nome", "nome", c?.nome, "required")}${campo("Telefone ou contato", "contato", c?.contato)}`,
+     ${campo("Nome", "nome", c?.nome ?? sugestao, "required")}${campo("Telefone ou contato", "contato", c?.contato)}`,
     async form => {
       const d = dados(form);
       if (!d.nome) throw new Error("preencha o nome");
       const igual = db.clientes.find(x => x.id !== c?.id && x.nome.toLowerCase() === d.nome.toLowerCase());
       if (!c && igual) throw new Error(`já existe ${igual.nome}, código ${igual.codigo || "sem código"}`);
       const novo = await Dados.salvarCliente({ ...c, nome: d.nome, contato: d.contato || null });
-      if (!c) return () => { filtro.buscaCliente = novo.codigo || d.nome; avisar(`Cliente cadastrado com o código ${novo.codigo}.`); };
+      if (!c) return () => {
+        if (aoCriar) aoCriar(db.clientes.find(x => x.codigo === novo.codigo) || { nome: d.nome, codigo: novo.codigo });
+        else filtro.buscaCliente = novo.codigo || d.nome;
+        avisar(`Cliente cadastrado com o código ${novo.codigo}.`);
+      };
     });
 }
 
