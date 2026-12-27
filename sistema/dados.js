@@ -44,7 +44,9 @@
       return ok(await sb.from("clientes").insert(campos).select("codigo").single());
     },
     async salvarProduto(p) {
-      ok(p.id ? await sb.from("produtos").update(p).eq("id", p.id) : await sb.from("produtos").insert(p));
+      // O id é gerado pelo banco: serve para achar o produto, mas não vai nos campos gravados.
+      const { id, ...campos } = p;
+      ok(id ? await sb.from("produtos").update(campos).eq("id", id) : await sb.from("produtos").insert(campos));
     },
     async incluirContas(lista) { ok(await sb.from("contas").insert(lista)); },
     async salvarConta(id, campos) { ok(await sb.from("contas").update(campos).eq("id", id)); },
