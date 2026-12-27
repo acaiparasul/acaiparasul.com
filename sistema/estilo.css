@@ -37,6 +37,16 @@ main{max-width:1100px;margin:0 auto;padding:20px 16px 90px}
 .cartao small{display:block;color:var(--apagado);font-size:13px}
 .cartao strong{display:block;font-size:26px;font-weight:600}
 .cartao em{font-style:normal;font-size:12px;color:var(--apagado)}
+.grade.kpis{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+.kpis .cartao{padding:12px 14px}.kpis strong{font-size:22px}
+.clientes-mes{display:flex;align-items:center;gap:12px 28px;flex-wrap:wrap;padding:12px 14px;margin-bottom:12px}
+.clientes-mes .titulo h2{font-size:15px;margin:0}.clientes-mes .titulo strong{font-size:22px}
+.clientes-mes .divisao{flex:1;min-width:240px}
+.clientes-mes .trilho{display:flex;gap:2px;height:10px;border-radius:5px;overflow:hidden;background:var(--cinza)}
+.clientes-mes p{display:flex;flex-wrap:wrap;gap:4px 18px;margin:8px 0 0;font-size:13px}
+.clientes-mes i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.clientes-mes p em{margin-left:auto}
+@media(max-width:760px){.grade.kpis{grid-template-columns:1fr 1fr}.kpis strong{font-size:19px}.kpis .cartao:first-child{grid-column:1/-1}}
 
 .legenda{display:flex;gap:16px;font-size:13px;margin-bottom:10px}
 .legenda i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}

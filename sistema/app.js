@@ -242,6 +242,7 @@ function painel(main) {
   const acumulado = a => soma(doAno(a).filter(v => v.data.slice(5) <= limite), totalVenda);
   const variacao = (a, b) => b ? `${a >= b ? "▲" : "▼"} ${Math.abs((a / b - 1) * 100).toFixed(0)}% vs. mesmo período de ${ano - 1}` : `sem vendas em ${ano - 1}`;
   const fatMes = soma(vm, totalVenda);
+  const unidadesDe = lista => soma(lista.flatMap(v => v.itens), i => i.quantidade);
   const maximo = Math.max(1, ...atual, ...antes);
   // Evolução dos três últimos anos; meses que ainda não chegaram ficam sem ponto.
   const agora = hoje().slice(0, 7);
@@ -257,6 +258,7 @@ function painel(main) {
   const noMes = [...new Set(vm.filter(v => !semNome(v.cliente_nome)).map(v => v.cliente_id))];
   const retornaram = noMes.filter(id => vindas.get(id)[0] < inicio).length, novos = noMes.length - retornaram;
   const anonimas = vm.filter(v => semNome(v.cliente_nome)).length;
+  const parte = n => noMes.length ? Math.round(n / noMes.length * 100) : 0;
   const nomeDe = new Map(db.clientes.map(c => [c.id, c.nome]));
   const voltas = [...vindas].map(([id, d]) => ({ nome: nomeDe.get(id), n: d.slice(1).filter(x => x.startsWith(`${ano}-`)).length })).filter(x => x.n);
 
@@ -264,13 +266,21 @@ function painel(main) {
       <select id="mes" aria-label="Mês">${MESES.map((n, i) => `<option value="${i + 1}" ${i + 1 === mes ? "selected" : ""}>${n}</option>`).join("")}</select>
       <select id="ano" aria-label="Ano">${anos.map(a => `<option ${a === ano ? "selected" : ""}>${a}</option>`).join("")}</select>
       <button class="principal" id="nova">+ Nova venda</button></div></div>
-    <div class="grade">
+    <div class="grade kpis">
       <div class="cartao"><small>Faturamento do mês</small><strong>${reais(fatMes)}</strong><em>${variacao(fatMes, soma(vmAntes, totalVenda))}</em></div>
       <div class="cartao"><small>Faturamento no ano</small><strong>${reais(acumulado(ano))}</strong><em>${variacao(acumulado(ano), acumulado(ano - 1))}</em></div>
+      <div class="cartao"><small>Unidades vendidas no mês</small><strong>${unidadesDe(vm).toLocaleString("pt-BR")}</strong><em>${variacao(unidadesDe(vm), unidadesDe(vmAntes))}</em></div>
       <div class="cartao"><small>Vendas no mês</small><strong>${vm.length}</strong><em>${variacao(vm.length, vmAntes.length)}</em></div>
       <div class="cartao"><small>Ticket médio no mês</small><strong>${reais(vm.length ? fatMes / vm.length : 0)}</strong><em>por venda</em></div>
-      <div class="cartao"><small>Clientes novos no mês</small><strong>${novos}</strong><em>primeira compra</em></div>
-      <div class="cartao"><small>Clientes que voltaram no mês</small><strong>${retornaram}</strong><em>${noMes.length ? `${Math.round(retornaram / noMes.length * 100)}% dos clientes do mês` : "—"}${anonimas ? ` · ${anonimas} venda(s) sem nome` : ""}</em></div>
+    </div>
+    <div class="cartao clientes-mes">
+      <div class="titulo"><h2>Clientes do mês</h2><strong>${noMes.length}</strong></div>
+      <div class="divisao">
+        <div class="trilho" aria-hidden="true">${retornaram ? `<span style="background:var(--serie1);flex:${retornaram}"></span>` : ""}${novos ? `<span style="background:var(--serie2);flex:${novos}"></span>` : ""}</div>
+        <p><span><i style="background:var(--serie1)"></i><b>${retornaram}</b> voltaram (${parte(retornaram)}%)</span>
+          <span><i style="background:var(--serie2)"></i><b>${novos}</b> novos (${parte(novos)}%)</span>
+          ${anonimas ? `<em>${anonimas} venda(s) sem nome ficam fora</em>` : ""}</p>
+      </div>
     </div>
     <div class="cartao" style="margin-bottom:12px"><h2>Faturamento por mês</h2>
       <div class="legenda"><span><i style="background:var(--serie2)"></i>${ano - 1}</span><span><i style="background:var(--serie1)"></i>${ano}</span></div>
