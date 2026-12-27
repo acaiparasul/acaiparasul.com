@@ -7,10 +7,10 @@
 
   const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
 
-  async function tudo(tabela, colunas, ordem) {
+  async function tudo(tabela, colunas, ordem, desempate = "id") {
     const linhas = [];
     for (let de = 0; ; de += 1000) {
-      const parte = ok(await sb.from(tabela).select(colunas).order(ordem).order("id").range(de, de + 999));
+      const parte = ok(await sb.from(tabela).select(colunas).order(ordem).order(desempate).range(de, de + 999));
       linhas.push(...parte);
       if (parte.length < 1000) return linhas;
     }
@@ -32,7 +32,7 @@
       const contas = await tudo("contas", "*", "vencimento").catch(() => null);
       const metas = await sb.from("metas").select("*").then(ok).catch(() => null);
       const prospectos = await tudo("prospectos", "*", "nome").catch(() => null);
-      const insumos = await tudo("insumos", "*", "nome").catch(() => null);
+      const insumos = await tudo("insumos", "*", "nome", "nome").catch(() => null);
       return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas, metas, prospectos, insumos };
     },
     async salvarVenda(v) { ok(await sb.rpc("salvar_venda", { v })); },
