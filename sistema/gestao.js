@@ -103,7 +103,7 @@ function telaProspeccao(main) {
   comBusca(main, "Prospecção", "buscaProspecto", (area, termo) => {
     const lista = db.prospectos
       .filter(p => !filtro.situacaoProspecto || p.situacao === filtro.situacaoProspecto)
-      .filter(p => `${p.nome} ${p.bairro || ""} ${p.cidade || ""}`.toLowerCase().includes(termo))
+      .filter(p => semAcento(`${p.nome} ${p.bairro || ""} ${p.cidade || ""}`).includes(termo))
       .sort((a, b) => a.nome.localeCompare(b.nome));
     area.innerHTML = `<p><small>${lista.length} contato(s)</small></p><table><tr><th>Contato</th><th>Situação</th><th></th></tr>
       ${lista.slice(0, 150).map(p => {

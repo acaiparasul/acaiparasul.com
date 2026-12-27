@@ -117,3 +117,9 @@ td.filho{padding-left:24px}
 .chave{display:inline-flex;border:1px solid var(--linha);border-radius:999px;overflow:hidden;margin-right:8px;vertical-align:middle}
 .chave button{border:0;border-radius:0;padding:5px 12px;font-size:13px;color:var(--apagado)}
 .chave button[aria-pressed=true]{background:var(--vinho);color:#fff}
+
+.sugestoes { display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; margin-top: 4px; background: #fff; border: 1px solid #ddd2c8; border-radius: 10px; }
+.sugestoes[hidden] { display: none; }
+.sugestoes button { background: none; border: 0; border-radius: 0; color: inherit; font-weight: 400; text-align: left; padding: 10px 12px; min-height: 40px; flex: none; }
+.sugestoes button:hover { background: #F2EDE8; }
+.sugestoes small { opacity: .6; }

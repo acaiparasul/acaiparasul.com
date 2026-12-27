@@ -1,6 +1,43 @@
 const app = document.getElementById("app");
 const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+// Buscas ignoram maiúscula, acento e cedilha.
+const semAcento = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+// Acha o nome digitado: primeiro igual, depois igual sem acento (só se houver um).
+const acharIgual = (lista, texto) => {
+  const t = texto.trim().toLowerCase();
+  const exato = lista.find(n => n.toLowerCase() === t);
+  if (exato) return exato;
+  const parecidos = lista.filter(n => semAcento(n) === semAcento(t));
+  return parecidos.length === 1 ? parecidos[0] : undefined;
+};
+// Lista de sugestões sob o campo (a do navegador não acha "acai" em "Açaí").
+function sugerir(input, opcoes) {
+  const caixa = document.createElement("div");
+  caixa.className = "sugestoes";
+  caixa.hidden = true;
+  input.parentElement.append(caixa);
+  const mostrar = () => {
+    const t = semAcento(input.value.trim());
+    const achados = opcoes.filter(o => semAcento(`${o.valor} ${o.extra || ""}`).includes(t)).slice(0, 8);
+    caixa.innerHTML = achados.map(o => `<button type="button" tabindex="-1" data-v="${esc(o.valor)}">${esc(o.valor)}${o.extra ? ` <small>${esc(o.extra)}</small>` : ""}</button>`).join("");
+    caixa.hidden = !achados.length;
+  };
+  input.addEventListener("focus", mostrar);
+  input.addEventListener("input", e => { if (e.isTrusted) mostrar(); });
+  input.addEventListener("blur", () => { caixa.hidden = true; });
+  input.addEventListener("keydown", e => { if (e.key === "Escape" && !caixa.hidden) { e.preventDefault(); caixa.hidden = true; } });
+  caixa.addEventListener("pointerdown", e => e.preventDefault()); // mantém o foco no campo ao rolar ou tocar
+  caixa.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    e.preventDefault();
+    input.value = b.dataset.v;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    caixa.hidden = true;
+  });
+}
 const reais = n => (n || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dataBR = d => d.split("-").reverse().join("/");
 const hoje = () => new Date().toLocaleDateString("sv-SE");
@@ -221,18 +258,16 @@ function formVenda(origem) {
   for (const p of [...produtos].sort((a, b) => vendeu(chaveProduto(b)) - vendeu(chaveProduto(a)) || chaveProduto(a).localeCompare(chaveProduto(b))))
     porNome.set(p.nome, [...(porNome.get(p.nome) || []), p]);
   const nomes = [...porNome.keys()].sort((a, b) => vendeu(b) - vendeu(a) || a.localeCompare(b));
-  const acharNome = texto => nomes.find(n => n.toLowerCase() === texto.trim().toLowerCase());
+  const acharNome = texto => acharIgual(nomes, texto);
   const formas = ["Pix", "Dinheiro", "Cartão de Débito", "Cartão de Crédito", "Boleto", "Cortesia"];
   const bandeiras = [...new Set(db.taxas.filter(t => t.forma.startsWith("Cartão")).map(t => t.bandeira).filter(Boolean))];
   const opcoes = (lista, atual) => lista.map(x => `<option ${x === atual ? "selected" : ""}>${esc(x)}</option>`).join("");
 
   const corpo = `
       <div class="duas">
-        <label>Cliente (nome ou código)<input name="cliente" list="clientes" required autocomplete="off" value="${esc(origem?.cliente_nome)}"></label>
+        <label>Cliente (nome ou código)<input name="cliente" required autocomplete="off" value="${esc(origem?.cliente_nome)}"></label>
         <label>Data<input name="data" type="date" required value="${origem?.data || hoje()}"></label>
       </div>
-      <datalist id="clientes">${db.clientes.map(c => `<option value="${esc(c.nome)}" label="${esc(c.codigo || "")}">`).join("")}</datalist>
-      <datalist id="produtos">${nomes.map(n => `<option value="${esc(n)}">`).join("")}</datalist>
       <div id="itens" class="form"></div>
       <div><button type="button" id="mais">+ Outro produto</button></div>
       <div class="duas">
@@ -286,7 +321,7 @@ function formVenda(origem) {
     l.dataset.tipo = i.tipo || "";
     l.dataset.tamanho = i.tamanho || "";
     if (i.produto_nome) l.dataset.escolhido = "1";
-    l.innerHTML = `<label>Produto<input list="produtos" required autocomplete="off" value="${esc(i.produto_nome)}"></label>
+    l.innerHTML = `<label>Produto<input required autocomplete="off" value="${esc(i.produto_nome)}"></label>
       <label>Qtd.<input inputmode="decimal" required value="${i.quantidade ?? 1}"></label>
       <label>Preço un.<input inputmode="decimal" required value="${i.valor_unitario ?? ""}"></label>
       <button type="button" class="leve tirar" aria-label="Remover produto">✕</button>
@@ -339,14 +374,17 @@ function formVenda(origem) {
     l.querySelector(".tirar").onclick = () => { if (itens.children.length > 1) { l.remove(); somar(); } };
     mostrar();
     itens.append(l);
+    sugerir(p, nomes.map(n => ({ valor: n })));
   };
   (origem?.itens || [{}]).forEach(linha);
   somar();
   form.oninput = somar;
   form.cliente.onchange = () => {
     const c = db.clientes.find(x => x.codigo && x.codigo.toLowerCase() === form.cliente.value.trim().toLowerCase() && x.codigo !== "APS00000");
-    if (c) form.cliente.value = c.nome;
+    const nome = c?.nome || acharIgual(db.clientes.map(x => x.nome), form.cliente.value);
+    if (nome) form.cliente.value = nome;
   };
+  sugerir(form.cliente, db.clientes.map(x => ({ valor: x.nome, extra: x.codigo })));
   main.querySelector("#mais").onclick = () => { linha(); itens.lastChild.querySelector("input").focus(); };
 }
 
@@ -357,8 +395,8 @@ function comBusca(main, titulo, chave, montar, extra = "", dica = "Buscar") {
     <div class="cartao rolagem"></div>`;
   const area = main.querySelector(".rolagem");
   const busca = main.querySelector("input[type=search]");
-  busca.oninput = () => { filtro[chave] = busca.value; montar(area, busca.value.toLowerCase()); };
-  montar(area, filtro[chave].toLowerCase());
+  busca.oninput = () => { filtro[chave] = busca.value; montar(area, semAcento(busca.value)); };
+  montar(area, semAcento(filtro[chave]));
 }
 
 function listaVendas(main) {
@@ -369,7 +407,7 @@ function listaVendas(main) {
     const noPeriodo = new RegExp(`^${periodo()}-`);
     const lista = db.vendas
       .filter(v => !v.cancelada && noPeriodo.test(v.data))
-      .filter(v => !termo || `${v.cliente_nome} ${codigos.get(v.cliente_id)} ${dataBR(v.data)} ${v.itens.map(i => i.produto_nome).join(" ")}`.toLowerCase().includes(termo))
+      .filter(v => !termo || semAcento(`${v.cliente_nome} ${codigos.get(v.cliente_id)} ${dataBR(v.data)} ${v.itens.map(i => i.produto_nome).join(" ")}`).includes(termo))
       .sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id);
     area.innerHTML = `<p><small>${lista.length} venda(s), total de <b>${reais(soma(lista, totalVenda))}</b></small></p>
       <table><tr><th>Data</th><th>Cliente e produtos</th><th class="n">Total</th><th></th></tr>
@@ -402,7 +440,7 @@ function listaClientes(main) {
   let observador;
   comBusca(main, "Clientes", "buscaCliente", (area, termo) => {
     observador?.disconnect();
-    const lista = db.clientes.filter(c => `${c.nome} ${c.codigo || ""}`.toLowerCase().includes(termo))
+    const lista = db.clientes.filter(c => semAcento(`${c.nome} ${c.codigo || ""}`).includes(termo))
       .sort((a, b) => !a.codigo - !b.codigo || (a.codigo || "").localeCompare(b.codigo || "") || a.nome.localeCompare(b.nome));
     area.innerHTML = `<p><small>${lista.length} cliente(s)</small></p>
       <table><thead><tr><th>Código</th><th>Cliente</th><th>Última compra</th><th class="n">Compras</th><th class="n">Total</th><th></th></tr></thead><tbody></tbody></table>
@@ -448,7 +486,7 @@ function formCliente(c) {
 function listaProdutos(main) {
   filtro.abertos ??= new Set();
   comBusca(main, "Produtos", "buscaProduto", (area, termo) => {
-    const lista = db.produtos.filter(p => (filtro.inativos || p.ativo) && chaveProduto(p).toLowerCase().includes(termo))
+    const lista = db.produtos.filter(p => (filtro.inativos || p.ativo) && semAcento(chaveProduto(p)).includes(termo))
       .sort((a, b) => chaveProduto(a).localeCompare(chaveProduto(b)));
     const grupos = new Map();
     for (const p of lista) grupos.set(p.nome, [...(grupos.get(p.nome) || []), p]);

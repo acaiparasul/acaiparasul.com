@@ -117,7 +117,7 @@
       };
       for (const n of fichas.novos) memoria.produtos.push({ id: memoria.produtos.length + 1, ativo: true, custo: null, ...n });
       for (const x of fichas.fichas)
-        for (const pr of memoria.produtos) if (pr.nome === x.nome && pr.tamanho === x.tamanho && x.tipos.includes(pr.tipo)) pr.ficha = x.ficha;
+        for (const pr of memoria.produtos) if (pr.nome.toLowerCase() === x.nome.toLowerCase() && pr.tamanho === x.tamanho && x.tipos.includes(pr.tipo)) pr.ficha = x.ficha;
       return memoria;
     },
     async salvarVenda(v) { memoria.vendas.push(nova(v, memoria.vendas.length + 1, memoria.clientes)); },
