@@ -225,6 +225,16 @@ function resumoRetorno(d) {
   return `Voltou ${vezes(d.length - 1)} · a cada ${media} ${media === 1 ? "dia" : "dias"}`;
 }
 
+// Preço de costume de uma unidade: o meio das últimas vendas de 1 unidade; sem elas, o do cadastro.
+function precoDeCostume(item) {
+  const igual = i => i.produto_nome === item.produto && (i.tipo || "") === item.tipo && (i.tamanho || "") === item.tamanho;
+  const precos = db.vendas.filter(v => !v.cancelada).sort((a, b) => b.data.localeCompare(a.data))
+    .flatMap(v => v.itens.filter(i => Number(i.quantidade) === 1 && Number(i.valor_unitario) > 0 && igual(i)))
+    .slice(0, 15).map(i => Number(i.valor_unitario)).sort((a, b) => a - b);
+  if (precos.length) return precos[Math.floor(precos.length / 2)];
+  return Number(db.produtos.find(p => p.nome === item.produto && (p.tipo || "") === item.tipo && (p.tamanho || "") === item.tamanho)?.preco) || 0;
+}
+
 function painel(main) {
   const validas = db.vendas.filter(v => !v.cancelada);
   if (!validas.length && !Dados.demo) return telaImportar(main);
@@ -352,6 +362,7 @@ function formVenda(origem) {
       </div>
       <div class="parecidos" aria-live="polite"></div>
       <div id="itens" class="form"></div>
+      <div class="preco-alto" aria-live="polite"></div>
       <div><button type="button" id="mais">+ Outro produto</button></div>
       <div class="duas">
         <label>Pagamento<select name="forma">${opcoes(formas, origem?.forma_pagamento || "Pix")}</select></label>
@@ -370,6 +381,15 @@ function formVenda(origem) {
     else if (!db.clientes.some(x => x.codigo && x.codigo.toLowerCase() === digitado.toLowerCase())
       && avisarParecidos(form, digitado, "Salvar como cliente novo", c => { form.cliente.value = c.nome; })) throw new Error("confira o nome do cliente");
     const lista = lerItens();
+    // Preço digitado muito acima do costume, com mais de uma unidade: quase sempre é o total no lugar do preço.
+    const altos = lista.map((item, n) => ({ ...item, n, costume: precoDeCostume(item) }))
+      .filter(i => i.quantidade >= 2 && i.costume && i.unitario >= i.costume * 1.5);
+    const chave = altos.map(i => `${i.n}|${i.quantidade}|${i.unitario}`).join();
+    if (altos.length && form.dataset.precoOk !== chave) {
+      avisarPreco(form, altos);
+      form.dataset.precoOk = chave;
+      throw new Error("confira o preço");
+    }
     const data = form.data.value;
     await Dados.salvarVenda({
       data, cliente: form.cliente.value.trim(), forma: form.forma.value,
@@ -387,6 +407,27 @@ function formVenda(origem) {
   }, "Salvar venda");
   const main = form;
   const itens = main.querySelector("#itens");
+  const limparPreco = () => {
+    main.querySelector(".preco-alto").innerHTML = "";
+    main.querySelector(".principal").textContent = "Salvar venda";
+    main.querySelector("[role=alert]").textContent = "";
+    delete form.dataset.precoOk;
+  };
+  function avisarPreco(form, altos) {
+    const area = form.querySelector(".preco-alto");
+    area.innerHTML = altos.map(i => `<div class="aviso"><b>Esse é o preço de UMA unidade?</b>
+      <span>${esc(i.produto)} ${esc(i.tamanho)}: ${i.quantidade} × ${reais(i.unitario)} = <b>${reais(i.total)}</b>. O costume é ${reais(i.costume)} a unidade.</span>
+      <button type="button" data-n="${i.n}" data-unit="${Math.round(i.unitario / i.quantidade * 100) / 100}">Não, ${reais(i.unitario)} é o total (${reais(i.unitario / i.quantidade)} cada)</button></div>`).join("")
+      + `<small>Se o preço estiver certo, toque em "Salvar assim mesmo".</small>`;
+    for (const b of area.querySelectorAll("button")) b.onclick = () => {
+      itens.children[b.dataset.n].querySelectorAll("input")[2].value = b.dataset.unit.replace(".", ",");
+      limparPreco();
+      somar();
+    };
+    form.querySelector(".principal").textContent = "Salvar assim mesmo";
+    area.scrollIntoView({ block: "nearest" });
+  }
+  itens.addEventListener("input", () => { if (form.dataset.precoOk != null) limparPreco(); });
   const taxa = () => {
     const forma = form.forma.value;
     const t = db.taxas.find(x => x.forma === forma && x.bandeira === form.bandeira.value)
