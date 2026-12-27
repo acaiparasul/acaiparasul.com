@@ -123,3 +123,9 @@ td.filho{padding-left:24px}
 .sugestoes button { background: none; border: 0; border-radius: 0; color: inherit; font-weight: 400; text-align: left; padding: 10px 12px; min-height: 40px; flex: none; }
 .sugestoes button:hover { background: #F2EDE8; }
 .sugestoes small { opacity: .6; }
+
+.parecidos:empty { display: none; }
+.parecidos .aviso { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.parecidos .aviso button { text-align: left; }
+.historico td, .historico th { padding-left: 3px; padding-right: 3px; font-size: 13px; }
+@media(max-width:760px){ .historico td, .historico th { font-size: 12px; } .historico td:nth-child(2) { overflow-wrap: anywhere; } }

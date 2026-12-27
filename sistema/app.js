@@ -11,6 +11,48 @@ const acharIgual = (lista, texto) => {
   const parecidos = lista.filter(n => semAcento(n) === semAcento(t));
   return parecidos.length === 1 ? parecidos[0] : undefined;
 };
+// Quantas letras precisam mudar para um nome virar o outro (letras trocadas de lugar contam uma vez).
+function distancia(a, b) {
+  const m = [...Array(a.length + 1)].map((_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 0; j <= b.length; j++) m[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] !== b[j - 1]));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) m[i][j] = Math.min(m[i][j], m[i - 2][j - 2] + 1);
+  }
+  return m[a.length][b.length];
+}
+// Clientes com nome parecido: erro de digitação, acento, observação entre parênteses ou sobrenome a mais.
+function parecidos(nome, clientes) {
+  const limpar = s => semAcento(s).replace(/\([^)]*\)?/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+  const a = limpar(nome);
+  if (a.length < 3) return [];
+  const palavras = a.split(" ");
+  return clientes.map(c => {
+    const b = limpar(c.nome), dele = b.split(" ");
+    const d = distancia(a, b);
+    const erro = d <= (a.length >= 10 ? 2 : a.length >= 4 ? 1 : 0);
+    const contido = Math.min(palavras.length, dele.length) > 1 && (palavras.every(p => dele.includes(p)) || dele.every(p => palavras.includes(p)));
+    return erro || contido ? { c, d } : null;
+  }).filter(Boolean).sort((x, y) => x.d - y.d).slice(0, 5).map(x => x.c);
+}
+// Mostra os nomes parecidos e segura o salvamento até a pessoa escolher um ou insistir no nome digitado.
+function avisarParecidos(form, nome, rotuloNovo, usar) {
+  const area = form.querySelector(".parecidos"), botao = form.querySelector(".principal");
+  if (form.dataset.confirmado === nome) return false;
+  const lista = parecidos(nome, db.clientes);
+  if (!lista.length) return false;
+  const rotulo = botao.textContent;
+  const limpar = () => { area.innerHTML = ""; botao.textContent = rotulo; delete form.dataset.confirmado; };
+  area.innerHTML = `<div class="aviso"><b>Já existe nome parecido. É a mesma pessoa?</b>
+    ${lista.map((c, i) => `<button type="button" data-i="${i}">Usar ${esc(c.nome)} · ${esc(c.codigo || "sem código")}</button>`).join("")}
+    <small>Se for outra pessoa, toque em "${rotuloNovo}".</small></div>`;
+  for (const b of area.querySelectorAll("[data-i]")) b.onclick = () => { limpar(); usar(lista[b.dataset.i]); };
+  form.dataset.confirmado = nome;
+  botao.textContent = rotuloNovo;
+  form.querySelector('[name="cliente"], [name="nome"]').addEventListener("input", limpar, { once: true });
+  area.scrollIntoView({ block: "nearest" });
+  return true;
+}
 // Lista de sugestões sob o campo (a do navegador não acha "acai" em "Açaí").
 function sugerir(input, opcoes) {
   const caixa = document.createElement("div");
@@ -269,6 +311,7 @@ function formVenda(origem) {
           <button type="button" class="leve" id="cliente-na-venda">+ Cadastrar cliente novo</button></div>
         <label>Data<input name="data" type="date" required value="${origem?.data || hoje()}"></label>
       </div>
+      <div class="parecidos" aria-live="polite"></div>
       <div id="itens" class="form"></div>
       <div><button type="button" id="mais">+ Outro produto</button></div>
       <div class="duas">
@@ -281,6 +324,12 @@ function formVenda(origem) {
   const form = abrirJanela(origem ? "Corrigir venda" : "Nova venda", corpo, async form => {
     const semTamanho = [...form.querySelectorAll("#itens .item")].find(l => !l.dataset.escolhido && acharNome(l.querySelector("input").value));
     if (semTamanho) throw new Error(`escolha o tamanho de ${semTamanho.querySelector("input").value}`);
+    // Nome novo parecido com um já cadastrado: pergunta antes de criar outro cliente.
+    const digitado = form.cliente.value.trim();
+    const cadastrado = acharIgual(db.clientes.map(x => x.nome), digitado);
+    if (cadastrado) form.cliente.value = cadastrado;
+    else if (!db.clientes.some(x => x.codigo && x.codigo.toLowerCase() === digitado.toLowerCase())
+      && avisarParecidos(form, digitado, "Salvar como cliente novo", c => { form.cliente.value = c.nome; })) throw new Error("confira o nome do cliente");
     const lista = lerItens();
     const data = form.data.value;
     await Dados.salvarVenda({
@@ -391,8 +440,8 @@ function formVenda(origem) {
   main.querySelector("#cliente-na-venda").onclick = () => {
     const digitado = form.cliente.value.trim();
     const jaExiste = acharIgual(db.clientes.map(x => x.nome), digitado);
-    formCliente(null, jaExiste ? "" : digitado, novo => {
-      paraSugerir.push({ valor: novo.nome, extra: novo.codigo });
+    formCliente(null, jaExiste ? "" : digitado, (novo, jaEra) => {
+      if (!jaEra) paraSugerir.push({ valor: novo.nome, extra: novo.codigo });
       form.cliente.value = novo.nome;
     });
   };
@@ -461,7 +510,7 @@ function listaClientes(main) {
     // Entram mais clientes quando a rolagem chega perto do fim.
     const mais = () => {
       corpo.insertAdjacentHTML("beforeend", lista.slice(mostrados, mostrados += 60).map(c => { const r = resumo.get(c.id); return `<tr><td>${esc(c.codigo || "—")}</td><td><b>${esc(c.nome)}</b><br><small>${esc(c.contato)}</small></td>
-        <td>${r ? dataBR(r.ultima) : "—"}</td><td class="n">${r?.vezes || 0}</td><td class="n">${reais(r?.total)}</td>
+        <td>${r ? dataBR(r.ultima) : "—"}</td><td class="n">${r ? `<button class="leve" data-compras="${c.id}" aria-label="Ver compras de ${esc(c.nome)}"><u>${r.vezes}</u></button>` : 0}</td><td class="n">${reais(r?.total)}</td>
         <td class="n"><button class="leve" data-id="${c.id}">Editar</button></td></tr>`; }).join(""));
     };
     mais();
@@ -475,20 +524,42 @@ function listaClientes(main) {
     corpo.onclick = e => {
       const b = e.target.closest("[data-id]");
       if (b) formCliente(db.clientes.find(x => x.id === Number(b.dataset.id)));
+      const h = e.target.closest("[data-compras]");
+      if (h) verCompras(db.clientes.find(x => x.id === Number(h.dataset.compras)));
     };
   }, `<button class="principal" id="novo-cliente">+ Cliente</button>`, "Buscar por nome ou código");
   main.querySelector("#novo-cliente").onclick = () => formCliente();
 }
 
+// Tudo o que o cliente comprou, um produto por linha, da compra mais nova para a mais antiga.
+function verCompras(c) {
+  const vendas = db.vendas.filter(v => v.cliente_id === c.id && !v.cancelada).sort((a, b) => b.data.localeCompare(a.data));
+  const itens = vendas.flatMap(v => v.itens.map(i => ({ data: v.data, ...i })));
+  const janela = abrirJanela(`Compras de ${c.nome}`,
+    `<p><small>${esc(c.codigo || "")} · ${vendas.length} compra(s) · ${reais(soma(itens, i => Number(i.valor_total)))}</small></p>
+     <div class="rolagem"><table class="historico"><thead><tr><th>Data</th><th>Produto</th><th class="n">Qtd.</th><th class="n">Valor</th></tr></thead><tbody>
+     ${itens.map(i => `<tr><td>${dataBR(i.data).slice(0, 6)}${i.data.slice(2, 4)}</td><td>${esc(i.produto_nome)}<br><small>${esc([i.tipo, i.tamanho].filter(Boolean).join(" "))}</small></td>
+       <td class="n">${Number(i.quantidade).toLocaleString("pt-BR")}</td><td class="n">${reais(Number(i.valor_total))}</td></tr>`).join("")}
+     </tbody></table></div>`, () => {});
+  janela.querySelector(".principal").remove();
+  janela.querySelector(".rodape .fechar").textContent = "Fechar";
+}
+
 function formCliente(c, sugestao = "", aoCriar) {
   abrirJanela(c ? `Editar cliente ${c.codigo || ""}` : "Novo cliente",
     `${c ? "" : "<p><small>O código é gerado automaticamente.</small></p>"}
-     ${campo("Nome", "nome", c?.nome ?? sugestao, "required")}${campo("Telefone ou contato", "contato", c?.contato)}`,
+     ${campo("Nome", "nome", c?.nome ?? sugestao, "required")}${campo("Telefone ou contato", "contato", c?.contato)}
+     <div class="parecidos" aria-live="polite"></div>`,
     async form => {
       const d = dados(form);
       if (!d.nome) throw new Error("preencha o nome");
       const igual = db.clientes.find(x => x.id !== c?.id && x.nome.toLowerCase() === d.nome.toLowerCase());
       if (!c && igual) throw new Error(`já existe ${igual.nome}, código ${igual.codigo || "sem código"}`);
+      if (!c && avisarParecidos(form, d.nome, "Cadastrar mesmo assim", usar => {
+        form.closest("dialog").close();
+        if (aoCriar) aoCriar(usar, true);
+        else { filtro.buscaCliente = usar.codigo || usar.nome; desenhar(); }
+      })) throw new Error("confira os nomes parecidos");
       const novo = await Dados.salvarCliente({ ...c, nome: d.nome, contato: d.contato || null });
       if (!c) return () => {
         if (aoCriar) aoCriar(db.clientes.find(x => x.codigo === novo.codigo) || { nome: d.nome, codigo: novo.codigo });
