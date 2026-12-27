@@ -116,3 +116,6 @@ dialog [role=alert]:empty{display:none}
 .grupo{display:block;width:100%;text-align:left;background:none;border:0;padding:2px 0}
 .grupo small{color:var(--apagado);margin-left:6px}
 td.filho{padding-left:24px}
+.chave{display:inline-flex;border:1px solid var(--linha);border-radius:999px;overflow:hidden;margin-right:8px;vertical-align:middle}
+.chave button{border:0;border-radius:0;padding:5px 12px;font-size:13px;color:var(--apagado)}
+.chave button[aria-pressed=true]{background:var(--vinho);color:#fff}

@@ -561,7 +561,7 @@ function listaContas(main) {
 
   main.innerHTML = `<div class="topo"><h1>Contas</h1><div class="filtros">
       ${seletor("natureza", "De quem", NATUREZAS, filtro.natureza)}
-      ${seletor("situacao", "Mostrar", { mes: "Todas", abertas: "Em aberto", pagas: "Pagas" }, filtro.situacao)}
+      ${seletor("situacao", "Mostrar", { mes: "Todas", abertas: "Pendentes", pagas: "Pagas" }, filtro.situacao)}
       ${seletor("mes", "Mês", Object.fromEntries(MESES.map((n, i) => [i + 1, n])), filtro.mes)}
       ${seletor("ano", "Ano", anos, filtro.ano)}
       <button class="principal" id="nova">+ Conta</button></div></div>
@@ -575,7 +575,7 @@ function listaContas(main) {
       ${lista.map(c => `<tr><td>${dataBR(c.vencimento)}</td>
         <td><b>${esc(c.descricao)}</b><br><small>${esc(c.categoria)} · ${NATUREZAS[c.natureza]} · <span class="${situacao(c) === "Atrasada" ? "atraso" : ""}">${situacao(c) === "Atrasada" ? "⚠ " : ""}${situacao(c)}${c.pago_em ? ` em ${dataBR(c.pago_em)}` : ""}</span></small></td>
         <td class="n">${reais(Number(c.valor))}</td>
-        <td class="n"><button class="leve" data-pagar="${c.id}">${c.pago_em ? "Desfazer" : "Paguei"}</button><button class="leve" data-editar="${c.id}">Editar</button><button class="leve" data-excluir="${c.id}">Excluir</button></td></tr>`).join("")
+        <td class="n"><span class="chave" role="group" aria-label="Situação">${[["1", "Paga"], ["", "Pendente"]].map(([v, n]) => `<button data-pagar="${c.id}" data-paga="${v}" aria-pressed="${Boolean(c.pago_em) === Boolean(v)}">${n}</button>`).join("")}</span><button class="leve" data-editar="${c.id}">Editar</button><button class="leve" data-excluir="${c.id}">Excluir</button></td></tr>`).join("")
         || `<tr><td colspan="4">Nenhuma conta aqui.</td></tr>`}</table></div>`;
 
   for (const s of main.querySelectorAll(".topo select"))
@@ -588,7 +588,11 @@ function listaContas(main) {
   if (arquivo) arquivo.onchange = e => gravarConta(async () => Dados.importarContas(JSON.parse(await e.target.files[0].text()).contas));
   const achar = id => db.contas.find(c => c.id === Number(id));
   for (const b of main.querySelectorAll("[data-pagar]"))
-    b.onclick = () => { const c = achar(b.dataset.pagar); gravarConta(() => Dados.salvarConta(c.id, { pago_em: c.pago_em ? null : hoje() })); };
+    b.onclick = () => {
+      const c = achar(b.dataset.pagar), paga = Boolean(b.dataset.paga);
+      // Tocar no lado já marcado não muda nada, para não perder a data do pagamento.
+      if (paga !== Boolean(c.pago_em)) gravarConta(() => Dados.salvarConta(c.id, { pago_em: paga ? hoje() : null }));
+    };
   for (const b of main.querySelectorAll("[data-editar]"))
     b.onclick = () => formConta(achar(b.dataset.editar));
   for (const b of main.querySelectorAll("[data-excluir]"))
