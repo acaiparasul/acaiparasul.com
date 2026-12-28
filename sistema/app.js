@@ -418,12 +418,16 @@ function formVenda(origem) {
       <div class="preco-alto" aria-live="polite"></div>
       <div><button type="button" id="mais">+ Outro produto</button></div>
       <div class="entrega">
-        <span class="rotulo">Entrega</span>
-        <div class="tamanhos escolha" role="group" aria-label="Como foi a entrega">${["", ...TIPOS_ENTREGA].map(t => `<button type="button" data-entrega="${t}">${t || "Retirou"}</button>`).join("")}</div>
-        <div class="entrega-dados">
+        <span class="rotulo">Tem taxa de entrega?</span>
+        <div class="tamanhos escolha" role="group" aria-label="Tem taxa de entrega"><button type="button" data-tem="nao">Não</button><button type="button" data-tem="sim">Sim</button></div>
+        <div class="passo-por">
+          <span class="rotulo">Quem paga?</span>
+          <div class="tamanhos escolha" role="group" aria-label="Quem paga a entrega"><button type="button" data-por="cliente">Cliente</button><button type="button" data-por="empresa">Empresa</button></div>
+        </div>
+        <div class="passo-tipo">
+          <span class="rotulo">Quem entrega?</span>
+          <div class="tamanhos escolha" role="group" aria-label="Quem entrega">${TIPOS_ENTREGA.map(t => `<button type="button" data-entrega="${t}">${t}</button>`).join("")}</div>
           <label>Valor da entrega<input name="frete" inputmode="decimal" value="${origem?.frete || ""}"></label>
-          <div><span class="rotulo">Quem paga?</span>
-            <div class="tamanhos escolha" role="group" aria-label="Quem paga a entrega"><button type="button" data-por="cliente">Cliente</button><button type="button" data-por="empresa">Empresa</button></div></div>
         </div>
       </div>
       <div class="duas">
@@ -446,8 +450,15 @@ function formVenda(origem) {
     const lista = lerItens();
     const frete = numero(form.frete.value);
     // Corrigindo venda antiga com frete sem tipo, dá para salvar sem mexer na entrega.
-    const antiga = Boolean(origem) && !origem.entrega_tipo && Number(origem.frete) > 0 && !entrega.tipo;
-    if (entrega.tipo && !(frete > 0)) throw new Error("preencha o valor da entrega");
+    const antiga = Boolean(origem) && !origem.entrega_tipo && Number(origem.frete) > 0 && entrega.tem === null;
+    const falta = antiga || entrega.tem === false ? "" : entrega.tem === null ? "marque se tem taxa de entrega"
+      : !entrega.por ? "marque quem paga a entrega: cliente ou empresa"
+      : !entrega.tipo ? "marque quem entrega: 99, Uber ou Particular"
+      : !(frete > 0) ? "preencha o valor da entrega" : "";
+    if (falta) {
+      form.querySelector(".entrega").scrollIntoView({ block: "center" });
+      throw new Error(falta);
+    }
     // Preço digitado muito acima do costume, com mais de uma unidade: quase sempre é o total no lugar do preço.
     const altos = lista.map((item, n) => ({ ...item, n, costume: precoDeCostume(item) }))
       .filter(i => i.quantidade >= 2 && i.costume && i.unitario >= i.costume * 1.5);
@@ -460,8 +471,8 @@ function formVenda(origem) {
     const data = form.data.value;
     await Dados.salvarVenda({
       data, cliente: form.cliente.value.trim(), forma: form.forma.value, observacao: form.observacao.value.trim() || null,
-      bandeira: form.bandeira.value || null, frete: entrega.tipo || antiga ? frete : 0,
-      entrega_tipo: entrega.tipo || null, frete_por: entrega.tipo ? entrega.por : null,
+      bandeira: form.bandeira.value || null, frete: entrega.tem || antiga ? frete : 0,
+      entrega_tipo: entrega.tem ? entrega.tipo : null, frete_por: entrega.tem ? entrega.por : null,
       taxa_valor: Math.round(cobrado(lista) * taxa() * 100) / 100, itens: lista,
     });
     if (origem) await Dados.cancelarVenda(origem.id);
@@ -509,27 +520,37 @@ function formVenda(origem) {
     return { produto: acharNome(p.value) || p.value.trim(), tipo: l.dataset.tipo, tamanho: l.dataset.tamanho, quantidade, unitario,
       total: Math.round(quantidade * unitario * 100) / 100 };
   });
-  const entrega = { tipo: origem?.entrega_tipo || "", por: origem?.frete_por || "cliente" };
+  // Venda nova começa sem resposta, para ele não esquecer. Na correção, vem o que já estava.
+  const entrega = { tem: origem?.entrega_tipo ? true : origem && !Number(origem.frete) ? false : null,
+    por: origem?.frete_por || "", tipo: origem?.entrega_tipo || "" };
+  const valorEntrega = () => entrega.tem && entrega.por ? numero(form.frete.value) : 0;
   // O que o cliente paga (e passa na maquininha): os produtos, mais a entrega quando é por conta dele.
-  const cobrado = lista => soma(lista, i => i.total) + (entrega.tipo && entrega.por === "cliente" ? numero(form.frete.value) : 0);
+  const cobrado = lista => soma(lista, i => i.total) + (entrega.por === "cliente" ? valorEntrega() : 0);
   const somar = () => {
     const lista = lerItens();
-    const total = soma(lista, i => i.total) + (entrega.tipo ? ajusteEntrega(entrega.por, numero(form.frete.value)) : 0);
+    const total = soma(lista, i => i.total) + ajusteEntrega(entrega.por, valorEntrega());
     main.querySelector("#total").textContent = reais(total);
-    const explica = entrega.tipo && numero(form.frete.value) ? (entrega.por === "cliente" ? "Com a entrega" : "Descontada a entrega") : "Total da venda";
+    const explica = valorEntrega() ? (entrega.por === "cliente" ? "Com a entrega" : "Descontada a entrega") : "Total da venda";
     main.querySelector("#taxa").textContent = taxa() ? `${explica} · taxa do cartão: ${reais(cobrado(lista) * taxa())}` : explica;
   };
   const marcarEntrega = () => {
-    for (const b of main.querySelectorAll("[data-entrega]")) b.setAttribute("aria-pressed", b.dataset.entrega === entrega.tipo);
+    const tem = entrega.tem === null ? "" : entrega.tem ? "sim" : "nao";
+    for (const b of main.querySelectorAll("[data-tem]")) b.setAttribute("aria-pressed", b.dataset.tem === tem);
     for (const b of main.querySelectorAll("[data-por]")) b.setAttribute("aria-pressed", b.dataset.por === entrega.por);
-    main.querySelector(".entrega-dados").hidden = !entrega.tipo;
+    for (const b of main.querySelectorAll("[data-entrega]")) b.setAttribute("aria-pressed", b.dataset.entrega === entrega.tipo);
+    main.querySelector(".passo-por").hidden = !entrega.tem;
+    main.querySelector(".passo-tipo").hidden = !(entrega.tem && entrega.por);
   };
-  for (const b of main.querySelectorAll("[data-entrega]")) b.onclick = () => {
-    // "Retirou" numa venda que tinha entrega apaga o valor.
-    if (!(entrega.tipo = b.dataset.entrega)) form.frete.value = "";
+  const responder = (campo, valor) => {
+    entrega[campo] = valor;
+    // "Não" apaga o que tinha sido preenchido.
+    if (campo === "tem" && !valor) { entrega.por = entrega.tipo = ""; form.frete.value = ""; }
+    main.querySelector("[role=alert]").textContent = "";
     marcarEntrega(); somar();
   };
-  for (const b of main.querySelectorAll("[data-por]")) b.onclick = () => { entrega.por = b.dataset.por; marcarEntrega(); somar(); };
+  for (const b of main.querySelectorAll("[data-tem]")) b.onclick = () => responder("tem", b.dataset.tem === "sim");
+  for (const b of main.querySelectorAll("[data-por]")) b.onclick = () => responder("por", b.dataset.por);
+  for (const b of main.querySelectorAll("[data-entrega]")) b.onclick = () => responder("tipo", b.dataset.entrega);
   marcarEntrega();
   const linha = (i = {}) => {
     const l = document.createElement("div");
