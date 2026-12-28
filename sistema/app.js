@@ -450,7 +450,7 @@ function formVenda(origem) {
     const lista = lerItens();
     const frete = numero(form.frete.value);
     // Corrigindo venda antiga com frete sem tipo, dá para salvar sem mexer na entrega.
-    const antiga = Boolean(origem) && !origem.entrega_tipo && Number(origem.frete) > 0 && entrega.tem === null;
+    const antiga = Boolean(origem) && !origem.frete_por && Number(origem.frete) > 0 && entrega.tem === null;
     const falta = antiga || entrega.tem === false ? "" : entrega.tem === null ? "marque se tem taxa de entrega"
       : !entrega.por ? "marque quem paga a entrega: cliente ou empresa"
       : !entrega.tipo ? "marque quem entrega: 99, Uber ou Particular"
@@ -472,7 +472,7 @@ function formVenda(origem) {
     await Dados.salvarVenda({
       data, cliente: form.cliente.value.trim(), forma: form.forma.value, observacao: form.observacao.value.trim() || null,
       bandeira: form.bandeira.value || null, frete: entrega.tem || antiga ? frete : 0,
-      entrega_tipo: entrega.tem ? entrega.tipo : null, frete_por: entrega.tem ? entrega.por : null,
+      entrega_tipo: entrega.tem ? entrega.tipo : antiga ? origem.entrega_tipo || null : null, frete_por: entrega.tem ? entrega.por : null,
       taxa_valor: Math.round(cobrado(lista) * taxa() * 100) / 100, itens: lista,
     });
     if (origem) await Dados.cancelarVenda(origem.id);
@@ -521,7 +521,7 @@ function formVenda(origem) {
       total: Math.round(quantidade * unitario * 100) / 100 };
   });
   // Venda nova começa sem resposta, para ele não esquecer. Na correção, vem o que já estava.
-  const entrega = { tem: origem?.entrega_tipo ? true : origem && !Number(origem.frete) ? false : null,
+  const entrega = { tem: origem?.frete_por ? true : origem && !Number(origem.frete) ? false : null,
     por: origem?.frete_por || "", tipo: origem?.entrega_tipo || "" };
   const valorEntrega = () => entrega.tem && entrega.por ? numero(form.frete.value) : 0;
   // O que o cliente paga (e passa na maquininha): os produtos, mais a entrega quando é por conta dele.
@@ -682,7 +682,7 @@ function listaVendas(main) {
       <table><tr><th>Data</th><th>Cliente e produtos</th><th class="n">Total</th><th></th></tr>
       ${lista.slice(0, 100).map(v => `<tr><td>${dataBR(v.data)}</td>
         <td><b>${esc(v.cliente_nome)}</b><small>${v.itens.map(i => esc(`${Number(i.quantidade)}× ${i.produto_nome} ${i.tamanho}`)).join(", ")}</small>${v.observacao ? `<small>Obs.: ${esc(v.observacao)}</small>` : ""}</td>
-        <td class="n">${reais(totalVenda(v))}<br><small>${esc(v.forma_pagamento)}</small>${v.entrega_tipo ? `<small>${esc(v.entrega_tipo)} ${reais(Number(v.frete))} · ${v.frete_por === "cliente" ? "cliente" : "empresa"}</small>` : ""}</td>
+        <td class="n">${reais(totalVenda(v))}<br><small>${esc(v.forma_pagamento)}</small>${v.entrega_tipo ? `<small>${esc(v.entrega_tipo)} ${reais(Number(v.frete))}${v.frete_por ? ` · ${v.frete_por}` : ""}</small>` : ""}</td>
         <td class="n"><button class="leve" data-corrigir="${v.id}">Corrigir</button><button class="leve" data-cancelar="${v.id}">Cancelar</button></td></tr>`).join("")
         || `<tr><td colspan="4">Nenhuma venda neste período.</td></tr>`}
       </table>${lista.length > 100 ? `<p><small>Mostrando as 100 mais recentes de ${lista.length}. Use a busca.</small></p>` : ""}`;
@@ -1048,7 +1048,7 @@ function telaCaixa(main) {
   if (!db.contas) return semContas(main);
   const { ano, mes } = filtro;
   const vendas = db.vendas.filter(v => !v.cancelada && v.data.startsWith(`${ano}-`));
-  const corridas = filtro.natureza === "PF" ? [] : vendas.filter(v => v.entrega_tipo)
+  const corridas = filtro.natureza === "PF" ? [] : vendas.filter(v => v.frete_por)
     .map(v => ({ descricao: `Entrega ${v.entrega_tipo} · ${v.cliente_nome}`, categoria: "Entregas", pago_em: v.data, valor: Number(v.frete) }));
   const pagas = [...db.contas.filter(c => daNatureza(c) && c.pago_em?.startsWith(`${ano}-`)), ...corridas];
   // No caixa entra o que o cliente pagou; a corrida sai, seja quem for que pagou.
