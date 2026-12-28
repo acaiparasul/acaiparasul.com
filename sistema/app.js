@@ -585,23 +585,12 @@ function comBusca(main, titulo, chave, montar, extra = "", dica = "Buscar") {
   montar(area, semAcento(filtro[chave]));
 }
 
-// O que saiu nas datas escolhidas: cada produto com quantidade e valor, e quanto entrou em cada forma de pagamento.
-function resumoDoPeriodo(lista) {
-  const juntar = (itens, chave, valor) => [...itens.reduce((m, i) => m.set(chave(i), (m.get(chave(i)) || 0) + Number(valor(i))), new Map())];
-  const itens = lista.flatMap(v => v.itens);
-  const nome = i => [i.produto_nome, i.tipo, i.tamanho].filter(Boolean).join(" · ");
-  const quantidades = new Map(juntar(itens, nome, i => i.quantidade));
-  return `<div class="do-dia"><table><thead><tr><th>O que foi vendido</th><th class="n">Qtd.</th><th class="n">Valor</th></tr></thead><tbody>
-    ${juntar(itens, nome, i => i.valor_total).sort((a, b) => quantidades.get(b[0]) - quantidades.get(a[0]))
-      .map(([n, v]) => `<tr><td>${esc(n)}</td><td class="n">${quantidades.get(n).toLocaleString("pt-BR")}</td><td class="n">${reais(v)}</td></tr>`).join("")}
-    </tbody></table><p><small>${juntar(lista, v => v.forma_pagamento || "Não informado", totalVenda).map(([f, v]) => `${esc(f)}: <b>${reais(v)}</b>`).join(" · ")}</small></p></div>`;
-}
-
 function listaVendas(main) {
   const codigos = new Map(db.clientes.map(c => [c.id, c.codigo || ""]));
   const anos = [...new Set([...db.vendas.map(v => Number(v.data.slice(0, 4))), filtro.anoVenda || Number(hoje().slice(0, 4))])].sort();
   // As datas "De" e "Até" valem no lugar do mês e do ano.
   const periodo = () => `${filtro.anoVenda || "\\d{4}"}-${filtro.mesVenda ? String(filtro.mesVenda).padStart(2, "0") : "\\d{2}"}`;
+  const soHoje = filtro.de === hoje() && filtro.ate === hoje();
   comBusca(main, "Vendas", "busca", (area, termo) => {
     const noPeriodo = new RegExp(`^${periodo()}-`);
     const lista = db.vendas
@@ -609,10 +598,9 @@ function listaVendas(main) {
       .filter(v => !termo || semAcento(`${v.cliente_nome} ${v.observacao || ""} ${codigos.get(v.cliente_id)} ${dataBR(v.data)} ${v.itens.map(i => i.produto_nome).join(" ")}`).includes(termo))
       .sort((a, b) => b.data.localeCompare(a.data) || b.id - a.id);
     area.innerHTML = `<p><small>${contarVendas(lista)} venda(s), ${contarItens(lista).toLocaleString("pt-BR")} item(ns), total de <b>${reais(soma(lista, totalVenda))}</b></small></p>
-      ${filtro.de && lista.length ? resumoDoPeriodo(lista) : ""}
       <table><tr><th>Data</th><th>Cliente e produtos</th><th class="n">Total</th><th></th></tr>
       ${lista.slice(0, 100).map(v => `<tr><td>${dataBR(v.data)}</td>
-        <td><b>${esc(v.cliente_nome)}</b>${v.observacao ? ` <small>· ${esc(v.observacao)}</small>` : ""}<br><small>${v.itens.map(i => esc(`${Number(i.quantidade)}× ${i.produto_nome} ${i.tamanho}`)).join(", ")}</small></td>
+        <td><b>${esc(v.cliente_nome)}</b><small>${v.itens.map(i => esc(`${Number(i.quantidade)}× ${i.produto_nome} ${i.tamanho}`)).join(", ")}</small>${v.observacao ? `<small>Obs.: ${esc(v.observacao)}</small>` : ""}</td>
         <td class="n">${reais(totalVenda(v))}<br><small>${esc(v.forma_pagamento)}</small></td>
         <td class="n"><button class="leve" data-corrigir="${v.id}">Corrigir</button><button class="leve" data-cancelar="${v.id}">Cancelar</button></td></tr>`).join("")
         || `<tr><td colspan="4">Nenhuma venda neste período.</td></tr>`}
@@ -622,34 +610,39 @@ function listaVendas(main) {
     for (const b of area.querySelectorAll("[data-cancelar]"))
       b.onclick = () => confirmar("Cancelar venda", "Cancelar esta venda? Ela sai da lista e dos totais.", "Cancelar venda",
         () => Dados.cancelarVenda(Number(b.dataset.cancelar)));
-  }, `<button type="button" id="hoje" aria-pressed="${filtro.de === hoje() && filtro.ate === hoje()}">Hoje</button>
-      <label class="dia">De<input type="date" id="de" value="${filtro.de || ""}"></label>
-      <label class="dia">Até<input type="date" id="ate" value="${filtro.ate || ""}"></label>
-      ${filtro.de ? `<button type="button" class="leve" id="sem-datas">Limpar datas</button>` : ""}
+  }, `<button type="button" id="hoje" aria-pressed="${soHoje}">Hoje</button>
       ${seletor("mesVenda", "Mês", [[0, "Todos os meses"], ...MESES.map((n, i) => [i + 1, n])], filtro.mesVenda)}
       ${seletor("anoVenda", "Ano", [[0, "Todos os anos"], ...anos.map(a => [a, a])], filtro.anoVenda)}
-      <button class="principal" id="nova">+ Nova venda</button>`, "Cliente, código ou produto");
-  for (const s of main.querySelectorAll(".topo select")) {
-    s.hidden = Boolean(filtro.de);
-    s.onchange = () => { filtro[s.id] = Number(s.value); desenhar(); };
-  }
+      <button type="button" id="datas" aria-pressed="${Boolean(filtro.de) && !soHoje}" aria-expanded="${Boolean(filtro.datasAbertas)}">Datas</button>
+      <button class="principal" id="nova">+ Nova venda</button>
+      ${filtro.datasAbertas ? `<div class="periodo">
+        <label>De<input type="date" id="de" value="${filtro.de || ""}"></label>
+        <label>até<input type="date" id="ate" value="${filtro.ate || ""}"></label></div>` : ""}`, "Cliente, código ou produto");
+  // Escolher mês ou ano volta a valer no lugar das datas.
+  for (const s of main.querySelectorAll(".topo select"))
+    s.onchange = () => { filtro[s.id] = Number(s.value); filtro.de = filtro.ate = ""; filtro.datasAbertas = false; desenhar(); };
   const entre = (de, ate) => {
     // Só uma data preenchida vale como um dia; fora de ordem, troca.
     [filtro.de, filtro.ate] = [de || ate, ate || de].sort();
     desenhar();
   };
-  main.querySelector("#hoje").onclick = () => entre(hoje(), hoje());
-  for (const id of ["de", "ate"]) main.querySelector(`#${id}`).onchange = e => {
-    const v = e.target.value;
+  main.querySelector("#hoje").onclick = () => {
+    filtro.datasAbertas = false;
+    soHoje ? entre("", "") : entre(hoje(), hoje());
+  };
+  main.querySelector("#datas").onclick = () => {
+    filtro.datasAbertas = !filtro.datasAbertas;
+    filtro.datasAbertas ? desenhar() : entre("", "");
+  };
+  for (const campo of main.querySelectorAll(".periodo input")) campo.onchange = () => {
+    const v = campo.value;
     // Enquanto o ano está sendo digitado o campo passa por datas como 0002: espera ficar completo.
     if (v && v < "2000") return;
     if (!v) return entre("", "");
     // Um "De" depois do "Até" (ou o contrário) começa um período novo naquele dia.
-    if (id === "de") entre(v, filtro.ate >= v ? filtro.ate : v);
+    if (campo.id === "de") entre(v, filtro.ate >= v ? filtro.ate : v);
     else entre(filtro.de && filtro.de <= v ? filtro.de : v, v);
   };
-  const semDatas = main.querySelector("#sem-datas");
-  if (semDatas) semDatas.onclick = () => entre("", "");
   main.querySelector("#nova").onclick = () => formVenda();
 }
 
