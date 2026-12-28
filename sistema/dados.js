@@ -89,7 +89,7 @@
     if (!c) clientes.push(c = { id: clientes.length + 1, nome: v.cliente, contato: null, codigo: v.codigo || proximoCodigo(clientes) });
     return {
       id, data: v.data, cliente_id: c.id, cliente_nome: v.cliente, forma_pagamento: v.forma,
-      bandeira: v.bandeira, frete: v.frete, taxa_valor: v.taxa_valor, cancelada: false, observacao: v.observacao || null,
+      bandeira: v.bandeira, frete: v.frete, entrega_tipo: v.entrega_tipo || null, frete_por: v.frete_por || null, taxa_valor: v.taxa_valor, cancelada: false, observacao: v.observacao || null,
       itens: v.itens.map(i => ({ produto_nome: i.produto, tipo: i.tipo, tamanho: i.tamanho,
         quantidade: i.quantidade, valor_unitario: i.unitario, valor_total: i.total })),
     };

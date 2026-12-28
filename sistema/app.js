@@ -84,7 +84,12 @@ const reais = n => (n || 0).toLocaleString("pt-BR", { style: "currency", currenc
 const dataBR = d => d.split("-").reverse().join("/");
 const hoje = () => new Date().toLocaleDateString("sv-SE");
 const soma = (lista, f) => lista.reduce((t, x) => t + Number(f(x) || 0), 0);
-const totalVenda = v => soma(v.itens, i => i.valor_total);
+const totalProdutos = v => soma(v.itens, i => i.valor_total);
+// Entrega paga pelo cliente soma no total da venda; paga pela empresa diminui.
+// Venda antiga não diz quem pagou (frete_por vazio): fica como sempre foi.
+const ajusteEntrega = (por, valor) => por === "cliente" ? Number(valor || 0) : por === "empresa" ? -Number(valor || 0) : 0;
+const totalVenda = v => totalProdutos(v) + ajusteEntrega(v.frete_por, v.frete);
+const TIPOS_ENTREGA = ["99", "Uber", "Particular"];
 const numero = s => Number(String(s).replace(",", ".")) || 0;
 const chaveProduto = p => [p.nome, p.tamanho, p.tipo].filter(Boolean).join(" · ");
 
@@ -243,6 +248,30 @@ function precoDeCostume(item) {
   return Number(db.produtos.find(p => p.nome === item.produto && (p.tipo || "") === item.tipo && (p.tamanho || "") === item.tamanho)?.preco) || 0;
 }
 
+// Quanto se gasta com entrega, para avaliar se compensa contratar um entregador.
+function cartaoEntregas(validas, ano, mes) {
+  const lista = validas.filter(v => v.data.startsWith(`${ano}-`) && Number(v.frete) > 0);
+  if (!lista.length) return `<div class="cartao" style="margin-bottom:12px"><h2>Entregas em ${ano}</h2><p class="sub">Nenhuma entrega lançada.</p></div>`;
+  const tipo = v => v.entrega_tipo || "Não informado";
+  const tipos = [...TIPOS_ENTREGA, "Não informado"].filter(t => lista.some(v => tipo(v) === t));
+  const meses = MESES.map((n, k) => lista.filter(v => Number(v.data.slice(5, 7)) === k + 1));
+  const valor = l => soma(l, v => v.frete);
+  const maximo = Math.max(1, ...meses.map(valor));
+  const com = meses.filter(l => l.length).length;
+  const doMes = meses[mes - 1], pagoPor = quem => valor(doMes.filter(v => v.frete_por === quem));
+  const detalhe = l => tipos.map(t => [t, l.filter(v => tipo(v) === t)]).filter(([, x]) => x.length).map(([t, x]) => `${t}: ${x.length} (${reais(valor(x))})`).join(", ");
+  return `<div class="cartao" style="margin-bottom:12px"><h2>Entregas em ${ano}</h2>
+    <p class="sub">Média de <b>${reais(valor(lista) / com)}</b> por mês e <b>${reais(valor(lista) / lista.length)}</b> por entrega.</p>
+    <p class="sub">Em ${MESES[mes - 1]}: ${doMes.length} entrega(s), ${reais(valor(doMes))}. Pago pelos clientes: ${reais(pagoPor("cliente"))}. Pago pela empresa: ${reais(pagoPor("empresa"))}.${valor(doMes.filter(v => !v.frete_por)) ? ` Sem informação de quem pagou: ${reais(valor(doMes.filter(v => !v.frete_por)))}.` : ""}</p>
+    <div class="colunas">${MESES.map((n, k) => `<div class="mes" tabindex="0" data-dica="${n}: ${meses[k].length} entrega(s), ${reais(valor(meses[k]))}${meses[k].length ? `. ${detalhe(meses[k])}` : ""}">
+      <span style="background:var(--serie1);height:${valor(meses[k]) / maximo * 100}%"></span></div>`).join("")}</div>
+    <div class="rotulos">${MESES.map(n => `<span>${n}</span>`).join("")}</div>
+    <p class="dica" aria-live="polite">Toque em um mês para ver as entregas.</p>
+    <div class="rolagem"><table><tr><th>Quem entregou</th><th class="n">Entregas</th><th class="n">Valor no ano</th><th class="n">Média</th></tr>
+      ${tipos.map(t => { const x = lista.filter(v => tipo(v) === t); return `<tr><td>${t}</td><td class="n">${x.length}</td><td class="n">${reais(valor(x))}</td><td class="n">${reais(valor(x) / x.length)}</td></tr>`; }).join("")}</table></div>
+  </div>`;
+}
+
 function painel(main) {
   const validas = db.vendas.filter(v => !v.cancelada);
   if (!validas.length && !Dados.demo) return telaImportar(main);
@@ -327,6 +356,7 @@ function painel(main) {
       <div class="cartao"><h2>Top 10 clientes que mais voltaram</h2><p class="sub">Quantas vezes voltaram em ${ano}</p>${ranking(voltas, x => x.nome, x => x.n, 10, vezes)}</div>
       <div class="cartao"><h2>Como os clientes mais pagaram</h2><p class="sub">Em valor, em ${ano}</p>${ranking(doAno(ano), v => v.forma_pagamento || "Não informado", totalVenda)}</div>
     </div>
+    ${cartaoEntregas(validas, ano, mes)}
     ${cartaoAnos("anos-reais", "Vendas ano a ano, em reais", emReais, reais)}
     ${cartaoAnos("anos-unidades", "Vendas ano a ano, em unidades de produto", emUnidades, unidades)}`;
   graficoAnos(main.querySelector("#anos-reais"), emReais, reais, n => n >= 1000 ? `${(n / 1000).toLocaleString("pt-BR")} mil` : n.toLocaleString("pt-BR"));
@@ -336,7 +366,7 @@ function painel(main) {
   main.querySelector("#ano").onchange = e => { filtro.ano = Number(e.target.value); desenhar(); };
   main.querySelector("#nova").onclick = () => formVenda();
   for (const m of main.querySelectorAll(".mes"))
-    m.onmouseenter = m.onfocus = m.onclick = () => { main.querySelector(".dica").textContent = m.dataset.dica; };
+    m.onmouseenter = m.onfocus = m.onclick = () => { m.closest(".cartao").querySelector(".dica").textContent = m.dataset.dica; };
 }
 
 function telaImportar(main) {
@@ -387,10 +417,18 @@ function formVenda(origem) {
       <div id="itens" class="form"></div>
       <div class="preco-alto" aria-live="polite"></div>
       <div><button type="button" id="mais">+ Outro produto</button></div>
+      <div class="entrega">
+        <span class="rotulo">Entrega</span>
+        <div class="tamanhos escolha" role="group" aria-label="Como foi a entrega">${["", ...TIPOS_ENTREGA].map(t => `<button type="button" data-entrega="${t}">${t || "Retirou"}</button>`).join("")}</div>
+        <div class="entrega-dados">
+          <label>Valor da entrega<input name="frete" inputmode="decimal" value="${origem?.frete || ""}"></label>
+          <div><span class="rotulo">Quem paga?</span>
+            <div class="tamanhos escolha" role="group" aria-label="Quem paga a entrega"><button type="button" data-por="cliente">Cliente</button><button type="button" data-por="empresa">Empresa</button></div></div>
+        </div>
+      </div>
       <div class="duas">
         <label>Pagamento<select name="forma">${opcoes(formas, origem?.forma_pagamento || "Pix")}</select></label>
         <label>Bandeira<select name="bandeira"><option value="">—</option>${opcoes(bandeiras, origem?.bandeira)}</select></label>
-        <label>Frete (Uber/99)<input name="frete" inputmode="decimal" value="${origem?.frete || ""}"></label>
       </div>
       <div class="total"><span id="taxa"></span><strong id="total" aria-live="polite"></strong></div>`;
 
@@ -406,6 +444,10 @@ function formVenda(origem) {
     else if (!db.clientes.some(x => x.codigo && x.codigo.toLowerCase() === digitado.toLowerCase())
       && avisarParecidos(form, digitado, "Salvar como cliente novo", c => { form.cliente.value = c.nome; })) throw new Error("confira o nome do cliente");
     const lista = lerItens();
+    const frete = numero(form.frete.value);
+    // Corrigindo venda antiga com frete sem tipo, dá para salvar sem mexer na entrega.
+    const antiga = Boolean(origem) && !origem.entrega_tipo && Number(origem.frete) > 0 && !entrega.tipo;
+    if (entrega.tipo && !(frete > 0)) throw new Error("preencha o valor da entrega");
     // Preço digitado muito acima do costume, com mais de uma unidade: quase sempre é o total no lugar do preço.
     const altos = lista.map((item, n) => ({ ...item, n, costume: precoDeCostume(item) }))
       .filter(i => i.quantidade >= 2 && i.costume && i.unitario >= i.costume * 1.5);
@@ -418,8 +460,9 @@ function formVenda(origem) {
     const data = form.data.value;
     await Dados.salvarVenda({
       data, cliente: form.cliente.value.trim(), forma: form.forma.value, observacao: form.observacao.value.trim() || null,
-      bandeira: form.bandeira.value || null, frete: numero(form.frete.value),
-      taxa_valor: Math.round(soma(lista, i => i.total) * taxa() * 100) / 100, itens: lista,
+      bandeira: form.bandeira.value || null, frete: entrega.tipo || antiga ? frete : 0,
+      entrega_tipo: entrega.tipo || null, frete_por: entrega.tipo ? entrega.por : null,
+      taxa_valor: Math.round(cobrado(lista) * taxa() * 100) / 100, itens: lista,
     });
     if (origem) await Dados.cancelarVenda(origem.id);
     return () => {
@@ -466,11 +509,28 @@ function formVenda(origem) {
     return { produto: acharNome(p.value) || p.value.trim(), tipo: l.dataset.tipo, tamanho: l.dataset.tamanho, quantidade, unitario,
       total: Math.round(quantidade * unitario * 100) / 100 };
   });
+  const entrega = { tipo: origem?.entrega_tipo || "", por: origem?.frete_por || "cliente" };
+  // O que o cliente paga (e passa na maquininha): os produtos, mais a entrega quando é por conta dele.
+  const cobrado = lista => soma(lista, i => i.total) + (entrega.tipo && entrega.por === "cliente" ? numero(form.frete.value) : 0);
   const somar = () => {
-    const total = soma(lerItens(), i => i.total);
+    const lista = lerItens();
+    const total = soma(lista, i => i.total) + (entrega.tipo ? ajusteEntrega(entrega.por, numero(form.frete.value)) : 0);
     main.querySelector("#total").textContent = reais(total);
-    main.querySelector("#taxa").textContent = taxa() ? `Taxa do cartão: ${reais(total * taxa())}` : "Total da venda";
+    const explica = entrega.tipo && numero(form.frete.value) ? (entrega.por === "cliente" ? "Com a entrega" : "Descontada a entrega") : "Total da venda";
+    main.querySelector("#taxa").textContent = taxa() ? `${explica} · taxa do cartão: ${reais(cobrado(lista) * taxa())}` : explica;
   };
+  const marcarEntrega = () => {
+    for (const b of main.querySelectorAll("[data-entrega]")) b.setAttribute("aria-pressed", b.dataset.entrega === entrega.tipo);
+    for (const b of main.querySelectorAll("[data-por]")) b.setAttribute("aria-pressed", b.dataset.por === entrega.por);
+    main.querySelector(".entrega-dados").hidden = !entrega.tipo;
+  };
+  for (const b of main.querySelectorAll("[data-entrega]")) b.onclick = () => {
+    // "Retirou" numa venda que tinha entrega apaga o valor.
+    if (!(entrega.tipo = b.dataset.entrega)) form.frete.value = "";
+    marcarEntrega(); somar();
+  };
+  for (const b of main.querySelectorAll("[data-por]")) b.onclick = () => { entrega.por = b.dataset.por; marcarEntrega(); somar(); };
+  marcarEntrega();
   const linha = (i = {}) => {
     const l = document.createElement("div");
     l.className = "item";
@@ -601,7 +661,7 @@ function listaVendas(main) {
       <table><tr><th>Data</th><th>Cliente e produtos</th><th class="n">Total</th><th></th></tr>
       ${lista.slice(0, 100).map(v => `<tr><td>${dataBR(v.data)}</td>
         <td><b>${esc(v.cliente_nome)}</b><small>${v.itens.map(i => esc(`${Number(i.quantidade)}× ${i.produto_nome} ${i.tamanho}`)).join(", ")}</small>${v.observacao ? `<small>Obs.: ${esc(v.observacao)}</small>` : ""}</td>
-        <td class="n">${reais(totalVenda(v))}<br><small>${esc(v.forma_pagamento)}</small></td>
+        <td class="n">${reais(totalVenda(v))}<br><small>${esc(v.forma_pagamento)}</small>${v.entrega_tipo ? `<small>${esc(v.entrega_tipo)} ${reais(Number(v.frete))} · ${v.frete_por === "cliente" ? "cliente" : "empresa"}</small>` : ""}</td>
         <td class="n"><button class="leve" data-corrigir="${v.id}">Corrigir</button><button class="leve" data-cancelar="${v.id}">Cancelar</button></td></tr>`).join("")
         || `<tr><td colspan="4">Nenhuma venda neste período.</td></tr>`}
       </table>${lista.length > 100 ? `<p><small>Mostrando as 100 mais recentes de ${lista.length}. Use a busca.</small></p>` : ""}`;
@@ -967,8 +1027,11 @@ function telaCaixa(main) {
   if (!db.contas) return semContas(main);
   const { ano, mes } = filtro;
   const vendas = db.vendas.filter(v => !v.cancelada && v.data.startsWith(`${ano}-`));
-  const pagas = db.contas.filter(c => daNatureza(c) && c.pago_em?.startsWith(`${ano}-`));
-  const recebido = v => totalVenda(v) - Number(v.taxa_valor || 0);
+  const corridas = filtro.natureza === "PF" ? [] : vendas.filter(v => v.entrega_tipo)
+    .map(v => ({ descricao: `Entrega ${v.entrega_tipo} · ${v.cliente_nome}`, categoria: "Entregas", pago_em: v.data, valor: Number(v.frete) }));
+  const pagas = [...db.contas.filter(c => daNatureza(c) && c.pago_em?.startsWith(`${ano}-`)), ...corridas];
+  // No caixa entra o que o cliente pagou; a corrida sai, seja quem for que pagou.
+  const recebido = v => totalProdutos(v) + (v.frete_por === "cliente" ? Number(v.frete) : 0) - Number(v.taxa_valor || 0);
   const entradas = Array(12).fill(0), saidas = Array(12).fill(0);
   for (const v of vendas) entradas[v.data.slice(5, 7) - 1] += recebido(v);
   for (const c of pagas) saidas[c.pago_em.slice(5, 7) - 1] += Number(c.valor);
@@ -987,8 +1050,8 @@ function telaCaixa(main) {
     <p class="aviso">O saldo considera só o que está lançado em Contas. Compra de mercadoria que não for lançada lá não aparece aqui.</p>
     ${ano < 2026 ? `<p class="aviso">As contas trazidas da planilha começam em 2026. Antes disso o saldo mostra só as vendas.</p>` : ""}
     <div class="grade">
-      <div class="cartao"><small>Entrou em ${MESES[i]}</small><strong>${reais(entradas[i])}</strong><em>vendas, já sem a taxa do cartão</em></div>
-      <div class="cartao"><small>Saiu em ${MESES[i]}</small><strong>${reais(saidas[i])}</strong><em>contas pagas: ${NATUREZAS[filtro.natureza].toLowerCase()}</em></div>
+      <div class="cartao"><small>Entrou em ${MESES[i]}</small><strong>${reais(entradas[i])}</strong><em>vendas e entregas cobradas, sem a taxa do cartão</em></div>
+      <div class="cartao"><small>Saiu em ${MESES[i]}</small><strong>${reais(saidas[i])}</strong><em>contas pagas e entregas: ${NATUREZAS[filtro.natureza].toLowerCase()}</em></div>
       <div class="cartao"><small>Saldo de ${MESES[i]}</small><strong>${reais(entradas[i] - saidas[i])}</strong><em>${entradas[i] >= saidas[i] ? "▲ sobrou" : "▼ faltou"}</em></div>
     </div>
     <div class="cartao" style="margin-bottom:12px"><h2>Entradas e saídas em ${ano}</h2>

@@ -183,3 +183,6 @@ td.filho{padding-left:24px}
   table.lotes td:nth-child(4)::after { content: " un."; color: var(--apagado); }
   table.lotes td:last-child:not(:first-child) { grid-column: 1 / -1; text-align: right; }
 }
+.entrega { display: flex; flex-direction: column; gap: 6px; }
+.entrega-dados { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.entrega-dados[hidden] { display: none; }
