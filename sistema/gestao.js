@@ -135,3 +135,57 @@ function telaProspeccao(main) {
         bairro: d.bairro || null, cidade: d.cidade || null, situacao: "A contatar" });
     });
 }
+
+/* ---------- lotes de produção ---------- */
+function telaLotes(main) {
+  if (!db.lotes) return void (main.innerHTML = `<div class="cartao"><h2>Falta criar a tabela de lotes</h2><p>Rode o código dos lotes no Supabase e recarregue a página.</p></div>`);
+  filtro.buscaLote ??= "";
+  filtro.mesLote ??= 0;
+  filtro.anoLote ??= 0;
+  const anos = [...new Set([...db.lotes.map(l => Number(l.fabricado_em.slice(0, 4))), Number(hoje().slice(0, 4))])].sort();
+  comBusca(main, "Lotes", "buscaLote", (area, termo) => {
+    const lista = db.lotes
+      .filter(l => !filtro.anoLote || Number(l.fabricado_em.slice(0, 4)) === filtro.anoLote)
+      .filter(l => !filtro.mesLote || Number(l.fabricado_em.slice(5, 7)) === filtro.mesLote)
+      .filter(l => semAcento(`${nomeDoLote(l)} ${l.numero}`).includes(termo))
+      .sort((a, b) => b.fabricado_em.localeCompare(a.fabricado_em) || b.id - a.id);
+    area.innerHTML = `<p><small>${lista.length} lote(s), <b>${soma(lista, l => l.quantidade).toLocaleString("pt-BR")}</b> unidade(s)</small></p>
+      <table class="lotes"><tr><th>Fabricação</th><th>Produto</th><th>Lote</th><th class="n">Qtd.</th><th></th></tr>
+      ${lista.map(l => `<tr><td>${dataBR(l.fabricado_em)}</td><td><b>${esc(nomeDoLote(l))}</b></td><td class="num-lote">${esc(l.numero)}</td>
+        <td class="n">${Number(l.quantidade).toLocaleString("pt-BR")}</td>
+        <td class="n"><button class="leve" data-editar="${l.id}">Editar</button><button class="leve" data-excluir="${l.id}">Excluir</button></td></tr>`).join("") || `<tr><td colspan="5">Nenhum lote aqui.</td></tr>`}</table>`;
+    const achar = id => db.lotes.find(x => x.id === Number(id));
+    for (const b of area.querySelectorAll("[data-editar]")) b.onclick = () => formLote(achar(b.dataset.editar));
+    for (const b of area.querySelectorAll("[data-excluir]")) b.onclick = () => {
+      const l = achar(b.dataset.excluir);
+      confirmar("Excluir lote", `Excluir o lote ${l.numero} de ${nomeDoLote(l)}, fabricado em ${dataBR(l.fabricado_em)}?`, "Excluir", () => Dados.excluirLote(l.id));
+    };
+  }, `${seletor("mesLote", "Mês", [[0, "Todos os meses"], ...MESES.map((m, i) => [i + 1, m])], filtro.mesLote)}
+      ${seletor("anoLote", "Ano", [[0, "Todos os anos"], ...anos.map(a => [a, a])], filtro.anoLote)}
+      <button class="principal" id="novo-lote">+ Lote</button>`, "Produto ou número do lote");
+  for (const s of main.querySelectorAll(".topo select")) s.onchange = () => { filtro[s.id] = Number(s.value); desenhar(); };
+  main.querySelector("#novo-lote").onclick = () => formLote();
+}
+
+const nomeDoLote = l => chaveProduto({ nome: l.produto_nome, tamanho: l.tamanho, tipo: l.tipo });
+
+function formLote(lote) {
+  const opcoes = new Map(db.produtos.filter(p => p.ativo).map(p => [chaveProduto(p), { produto_nome: p.nome, tipo: p.tipo || null, tamanho: p.tamanho || null }]));
+  const atual = lote ? nomeDoLote(lote) : "";
+  // Um lote antigo pode ser de um produto que depois foi desativado.
+  if (lote && !opcoes.has(atual)) opcoes.set(atual, { produto_nome: lote.produto_nome, tipo: lote.tipo, tamanho: lote.tamanho });
+  abrirJanela(lote ? "Editar lote" : "Novo lote", `
+    <label>Produto<select name="produto" required><option value="">Escolha o produto</option>
+      ${[...opcoes.keys()].sort((a, b) => a.localeCompare(b)).map(n => `<option ${n === atual ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+    <div class="duas">${campo("Data de fabricação", "fabricado_em", lote?.fabricado_em || hoje(), 'type="date" required')}
+      ${campo("Quantidade", "quantidade", lote?.quantidade ?? "", 'inputmode="decimal" required')}</div>
+    ${campo("Número do lote", "numero", lote?.numero || "", "required")}`,
+    async form => {
+      const d = dados(form);
+      const produto = opcoes.get(form.produto.value);
+      if (!produto) throw new Error("escolha o produto");
+      if (!(numero(d.quantidade) > 0)) throw new Error("preencha a quantidade");
+      if (!d.numero) throw new Error("preencha o número do lote");
+      await Dados.salvarLote(lote?.id, { ...produto, fabricado_em: d.fabricado_em, quantidade: numero(d.quantidade), numero: d.numero });
+    });
+}

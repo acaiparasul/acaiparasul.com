@@ -33,7 +33,8 @@
       const metas = await sb.from("metas").select("*").then(ok).catch(() => null);
       const prospectos = await tudo("prospectos", "*", "nome").catch(() => null);
       const insumos = await tudo("insumos", "*", "nome", "nome").catch(() => null);
-      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas, metas, prospectos, insumos };
+      const lotes = await tudo("lotes", "*", "fabricado_em").catch(() => null);
+      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas, metas, prospectos, insumos, lotes };
     },
     async salvarVenda(v) { ok(await sb.rpc("salvar_venda", { v })); },
     async cancelarVenda(id) { ok(await sb.from("vendas").update({ cancelada: true }).eq("id", id)); },
@@ -54,6 +55,10 @@
     async importarContas(lista) {
       ok(await sb.from("contas").upsert(lista, { onConflict: "chave_importacao", ignoreDuplicates: true }));
     },
+    async salvarLote(id, campos) {
+      ok(id ? await sb.from("lotes").update(campos).eq("id", id) : await sb.from("lotes").insert(campos));
+    },
+    async excluirLote(id) { ok(await sb.from("lotes").delete().eq("id", id)); },
     async salvarMetas(lista) { ok(await sb.from("metas").upsert(lista, { onConflict: "ano,mes" })); },
     async salvarProspecto(id, campos) {
       ok(id ? await sb.from("prospectos").update(campos).eq("id", id) : await sb.from("prospectos").insert(campos));
@@ -116,6 +121,7 @@
         insumos: fichas.insumos,
         contas,
         metas: [],
+        lotes: [],
         prospectos: gestao.prospectos.map((p, i) => ({ id: i + 1, ...p })),
         clientes,
         vendas: a.vendas.map((v, i) => nova(v, i + 1, clientes)),
@@ -138,6 +144,11 @@
     async incluirContas(lista) { for (const c of lista) memoria.contas.push({ ...c, id: Math.max(0, ...memoria.contas.map(x => x.id)) + 1 }); },
     async salvarConta(id, campos) { Object.assign(memoria.contas.find(x => x.id === id), campos); },
     async excluirConta(id) { memoria.contas = memoria.contas.filter(x => x.id !== id); },
+    async salvarLote(id, campos) {
+      if (id) Object.assign(memoria.lotes.find(x => x.id === id), campos);
+      else memoria.lotes.push({ ...campos, id: Math.max(0, ...memoria.lotes.map(x => x.id)) + 1 });
+    },
+    async excluirLote(id) { memoria.lotes = memoria.lotes.filter(x => x.id !== id); },
     async salvarFicha(id, campos) {
       Object.assign(memoria.produtos.find(x => x.id === id), campos);
     },

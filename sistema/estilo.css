@@ -173,3 +173,13 @@ td.filho{padding-left:24px}
 .periodo input { font-size: 14px; padding: 6px 8px; }
 @media (max-width: 600px) { .periodo { justify-content: flex-start; } .periodo label { flex: 1; min-width: 0; } .periodo input { flex: 1; min-width: 0; width: 100%; } }
 @media (max-width: 600px) { .filtros:has(#hoje) input[type=search] { width: 100%; } .filtros:has(#hoje) select { flex: 1; width: auto; min-width: 0; } }
+/* No celular cada lote vira um bloco, para o nome do produto não ficar espremido. */
+@media (max-width: 600px) {
+  table.lotes tr { display: grid; grid-template-columns: 1fr auto; border-bottom: 1px solid var(--cinza); padding: 6px 0; }
+  table.lotes tr:first-child { display: none; }
+  table.lotes td { border: 0; padding: 2px 4px; text-align: left; }
+  table.lotes td:nth-child(2) { grid-row: 1; grid-column: 1 / -1; }
+  table.lotes td.num-lote::before { content: "Lote "; color: var(--apagado); }
+  table.lotes td:nth-child(4)::after { content: " un."; color: var(--apagado); }
+  table.lotes td:last-child:not(:first-child) { grid-column: 1 / -1; text-align: right; }
+}
