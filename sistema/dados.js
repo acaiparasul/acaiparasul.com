@@ -59,6 +59,10 @@
       ok(id ? await sb.from("lotes").update(campos).eq("id", id) : await sb.from("lotes").insert(campos));
     },
     async excluirLote(id) { ok(await sb.from("lotes").delete().eq("id", id)); },
+    async salvarTaxa(id, campos) {
+      ok(id ? await sb.from("taxas_pagamento").update(campos).eq("id", id) : await sb.from("taxas_pagamento").insert(campos));
+    },
+    async excluirTaxa(id) { ok(await sb.from("taxas_pagamento").delete().eq("id", id)); },
     async salvarMetas(lista) { ok(await sb.from("metas").upsert(lista, { onConflict: "ano,mes" })); },
     async salvarProspecto(id, campos) {
       ok(id ? await sb.from("prospectos").update(campos).eq("id", id) : await sb.from("prospectos").insert(campos));
@@ -126,7 +130,7 @@
         clientes,
         vendas: a.vendas.map((v, i) => nova(v, i + 1, clientes)),
         produtos: a.produtos.map((p, i) => ({ id: i + 1, ativo: true, custo: gestao.custos.find(c => c.nome === p.nome && c.tamanho === p.tamanho)?.custo ?? null, ...p })),
-        taxas: a.taxas,
+        taxas: a.taxas.map((t, i) => ({ id: i + 1, ...t })),
       };
       for (const n of fichas.novos) memoria.produtos.push({ id: memoria.produtos.length + 1, ativo: true, custo: null, ...n });
       for (const x of fichas.fichas)
@@ -149,6 +153,11 @@
       else memoria.lotes.push({ ...campos, id: Math.max(0, ...memoria.lotes.map(x => x.id)) + 1 });
     },
     async excluirLote(id) { memoria.lotes = memoria.lotes.filter(x => x.id !== id); },
+    async salvarTaxa(id, campos) {
+      if (id) Object.assign(memoria.taxas.find(x => x.id === id), campos);
+      else memoria.taxas.push({ ...campos, id: Math.max(0, ...memoria.taxas.map(x => x.id)) + 1 });
+    },
+    async excluirTaxa(id) { memoria.taxas = memoria.taxas.filter(x => x.id !== id); },
     async salvarFicha(id, campos) {
       Object.assign(memoria.produtos.find(x => x.id === id), campos);
     },

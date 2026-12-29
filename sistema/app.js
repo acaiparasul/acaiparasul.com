@@ -90,6 +90,9 @@ const totalProdutos = v => soma(v.itens, i => i.valor_total);
 const ajusteEntrega = (por, valor) => por === "cliente" ? Number(valor || 0) : por === "empresa" ? -Number(valor || 0) : 0;
 const totalVenda = v => totalProdutos(v) + ajusteEntrega(v.frete_por, v.frete);
 const TIPOS_ENTREGA = ["99", "Uber", "Particular"];
+// Formas que passam na maquininha e podem ter taxa. O Pix comum não tem.
+const FORMAS_COM_TAXA = ["Cartão de Débito", "Cartão de Crédito", "Pix na maquininha"];
+const temTaxa = forma => FORMAS_COM_TAXA.includes(forma);
 const numero = s => Number(String(s).replace(",", ".")) || 0;
 const chaveProduto = p => [p.nome, p.tamanho, p.tipo].filter(Boolean).join(" · ");
 
@@ -397,7 +400,7 @@ function formVenda(origem) {
     porNome.set(p.nome, [...(porNome.get(p.nome) || []), p]);
   const nomes = [...porNome.keys()].sort((a, b) => vendeu(b) - vendeu(a) || a.localeCompare(b));
   const acharNome = texto => acharIgual(nomes, texto);
-  const formas = ["Pix", "Dinheiro", "Cartão de Débito", "Cartão de Crédito", "Boleto", "Cortesia"];
+  const formas = ["Pix", "Pix na maquininha", "Dinheiro", "Cartão de Débito", "Cartão de Crédito", "Boleto", "Cortesia"];
   const bandeiras = [...new Set(db.taxas.filter(t => t.forma.startsWith("Cartão")).map(t => t.bandeira).filter(Boolean))];
   const opcoes = (lista, atual) => lista.map(x => `<option ${x === atual ? "selected" : ""}>${esc(x)}</option>`).join("");
 
@@ -509,10 +512,16 @@ function formVenda(origem) {
   }
   itens.addEventListener("input", () => { if (form.dataset.precoOk != null) limparPreco(); });
   const taxa = () => {
-    const forma = form.forma.value;
-    const t = db.taxas.find(x => x.forma === forma && x.bandeira === form.bandeira.value)
-      || db.taxas.find(x => x.forma === forma);
-    return forma.startsWith("Cartão") && t ? Number(t.taxa) : 0;
+    const forma = form.forma.value, bandeira = form.bandeira.value;
+    // Corrigindo uma venda com a mesma forma e bandeira, vale a porcentagem da época.
+    if (origem && forma === origem.forma_pagamento && bandeira === (origem.bandeira || "")) {
+      const base = totalProdutos(origem) + (origem.frete_por === "cliente" ? Number(origem.frete) : 0);
+      return base ? Number(origem.taxa_valor || 0) / base : 0;
+    }
+    if (!temTaxa(forma)) return 0;
+    const t = db.taxas.find(x => x.forma === forma && x.bandeira === bandeira)
+      || db.taxas.find(x => x.forma === forma && !x.bandeira) || db.taxas.find(x => x.forma === forma);
+    return t ? Number(t.taxa) : 0;
   };
   const lerItens = () => [...itens.children].map(l => {
     const [p, q, u] = l.querySelectorAll("input");
@@ -1044,15 +1053,72 @@ function listaContas(main) {
       confirmar("Excluir conta", `Excluir "${c.descricao}" de ${dataBR(c.vencimento)}? Não dá para desfazer.`, "Excluir", () => Dados.excluirConta(c.id)); };
 }
 
+// Quanto ficou para a maquininha, por operação e bandeira. A taxa de cada venda é a gravada nela.
+function cartaoTaxas(vendas, periodo, rotulo, doAno) {
+  const comTaxa = vendas.filter(v => Number(v.taxa_valor) > 0);
+  const grupos = new Map();
+  for (const v of comTaxa.filter(x => x.data.startsWith(periodo))) {
+    const chave = `${v.forma_pagamento || "Não informado"}|${v.bandeira || ""}`;
+    const g = grupos.get(chave) || { vendido: 0, taxa: 0 };
+    g.vendido += totalProdutos(v) + (v.frete_por === "cliente" ? Number(v.frete) : 0);
+    g.taxa += Number(v.taxa_valor);
+    grupos.set(chave, g);
+  }
+  const lista = [...grupos].sort((a, b) => b[1].taxa - a[1].taxa);
+  const porcento = t => `${(Number(t) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`;
+  return `<div class="cartao rolagem"><h2>Taxas da maquininha ${rotulo}</h2>
+    <table><tr><th>Operação</th><th class="n">Vendido</th><th class="n">Taxa</th></tr>
+      ${lista.map(([k, g]) => { const [forma, bandeira] = k.split("|"); return `<tr><td>${esc(forma)}${bandeira ? `<br><small>${esc(bandeira)}</small>` : ""}</td><td class="n">${reais(g.vendido)}</td><td class="n">${reais(g.taxa)}</td></tr>`; }).join("")
+        || `<tr><td colspan="3">Nenhuma taxa neste período.</td></tr>`}
+      ${lista.length ? `<tr class="fecho"><td>Total</td><td class="n">${reais(soma(lista, x => x[1].vendido))}</td><td class="n">${reais(soma(lista, x => x[1].taxa))}</td></tr>` : ""}</table>
+    ${doAno ? "" : `<details id="config-taxas" ${filtro.taxasAbertas ? "open" : ""}><summary>Configurar as taxas</summary>
+      <p class="sub">Mudar aqui vale para as próximas vendas. As já lançadas não mudam.</p>
+      <table>${[...db.taxas].sort((a, b) => a.forma.localeCompare(b.forma) || a.bandeira.localeCompare(b.bandeira)).map(t => `<tr><td>${esc(t.forma)}<br><small>${esc(t.bandeira || "Todas as bandeiras")}</small></td>
+        <td class="n">${porcento(t.taxa)}</td><td class="n"><button class="leve" data-taxa="${t.id}">Editar</button><button class="leve" data-sem-taxa="${t.id}">Excluir</button></td></tr>`).join("") || "<tr><td>Nenhuma taxa cadastrada.</td></tr>"}</table>
+      <button type="button" id="nova-taxa">+ Taxa</button></details>`}</div>`;
+}
+
+function ligarTaxas(main) {
+  const area = main.querySelector("#config-taxas");
+  area.ontoggle = () => { filtro.taxasAbertas = area.open; };
+  const achar = id => db.taxas.find(t => t.id === Number(id));
+  area.querySelector("#nova-taxa").onclick = () => formTaxa();
+  for (const b of area.querySelectorAll("[data-taxa]")) b.onclick = () => formTaxa(achar(b.dataset.taxa));
+  for (const b of area.querySelectorAll("[data-sem-taxa]")) b.onclick = () => {
+    const t = achar(b.dataset.semTaxa);
+    confirmar("Excluir taxa", `Excluir a taxa de ${t.forma}${t.bandeira ? ` ${t.bandeira}` : ""}? As vendas já lançadas não mudam.`, "Excluir", () => Dados.excluirTaxa(t.id));
+  };
+}
+
+function formTaxa(t) {
+  const bandeiras = [...new Set(["VISA", "MASTERCARD", "ELO", "HIPERCARD", "AMERICANEXPRESS", ...db.taxas.map(x => x.bandeira).filter(Boolean)])];
+  abrirJanela(t ? "Editar taxa" : "Nova taxa", `
+    <label>Operação<select name="forma">${FORMAS_COM_TAXA.map(f => `<option ${f === t?.forma ? "selected" : ""}>${f}</option>`).join("")}</select></label>
+    ${campo("Bandeira (vazio = todas)", "bandeira", t?.bandeira || "", 'list="bandeiras" autocomplete="off"')}
+    <datalist id="bandeiras">${bandeiras.map(b => `<option value="${esc(b)}">`).join("")}</datalist>
+    ${campo("Taxa (%)", "taxa", t ? String(Math.round(t.taxa * 100000) / 1000).replace(".", ",") : "", 'inputmode="decimal" required')}`,
+    async form => {
+      const d = dados(form), bandeira = d.bandeira.toUpperCase(), valor = numero(d.taxa.replace("%", ""));
+      if (!(valor >= 0 && valor < 30) || d.taxa === "") throw new Error("escreva a taxa em porcentagem, por exemplo 3,15");
+      if (db.taxas.some(x => x.id !== t?.id && x.forma === d.forma && x.bandeira === bandeira)) throw new Error("essa operação e bandeira já têm taxa: toque em Editar nela");
+      await Dados.salvarTaxa(t?.id, { forma: d.forma, bandeira, taxa: Math.round(valor * 1000) / 100000 });
+    });
+}
+
 function telaCaixa(main) {
   if (!db.contas) return semContas(main);
   const { ano, mes } = filtro;
   const vendas = db.vendas.filter(v => !v.cancelada && v.data.startsWith(`${ano}-`));
-  const corridas = filtro.natureza === "PF" ? [] : vendas.filter(v => v.frete_por)
+  const pessoal = filtro.natureza === "PF";
+  const corridas = pessoal ? [] : vendas.filter(v => v.frete_por)
     .map(v => ({ descricao: `Entrega ${v.entrega_tipo} · ${v.cliente_nome}`, categoria: "Entregas", pago_em: v.data, valor: Number(v.frete) }));
-  const pagas = [...db.contas.filter(c => daNatureza(c) && c.pago_em?.startsWith(`${ano}-`)), ...corridas];
+  const taxas = pessoal ? [] : vendas.filter(v => Number(v.taxa_valor) > 0)
+    .map(v => ({ descricao: `Taxa da maquininha · ${v.cliente_nome}`, categoria: "Taxas da maquininha", pago_em: v.data, valor: Number(v.taxa_valor) }));
+  const pagas = [...db.contas.filter(c => daNatureza(c) && c.pago_em?.startsWith(`${ano}-`)), ...corridas, ...taxas];
   // No caixa entra o que o cliente pagou; a corrida sai, seja quem for que pagou.
-  const recebido = v => totalProdutos(v) + (v.frete_por === "cliente" ? Number(v.frete) : 0) - Number(v.taxa_valor || 0);
+  // Entra o valor cheio e a taxa da maquininha aparece como saída. No "Pessoal", que não lista
+  // gastos da empresa, a taxa é só descontada da entrada.
+  const recebido = v => totalProdutos(v) + (v.frete_por === "cliente" ? Number(v.frete) : 0) - (pessoal ? Number(v.taxa_valor || 0) : 0);
   const entradas = Array(12).fill(0), saidas = Array(12).fill(0);
   for (const v of vendas) entradas[v.data.slice(5, 7) - 1] += recebido(v);
   for (const c of pagas) saidas[c.pago_em.slice(5, 7) - 1] += Number(c.valor);
@@ -1071,9 +1137,21 @@ function telaCaixa(main) {
     <p class="aviso">O saldo considera só o que está lançado em Contas. Compra de mercadoria que não for lançada lá não aparece aqui.</p>
     ${ano < 2026 ? `<p class="aviso">As contas trazidas da planilha começam em 2026. Antes disso o saldo mostra só as vendas.</p>` : ""}
     <div class="grade">
-      <div class="cartao"><small>Entrou em ${MESES[i]}</small><strong>${reais(entradas[i])}</strong><em>vendas e entregas cobradas, sem a taxa do cartão</em></div>
-      <div class="cartao"><small>Saiu em ${MESES[i]}</small><strong>${reais(saidas[i])}</strong><em>contas pagas e entregas: ${NATUREZAS[filtro.natureza].toLowerCase()}</em></div>
+      <div class="cartao"><small>Entrou em ${MESES[i]}</small><strong>${reais(entradas[i])}</strong><em>vendas e entregas cobradas${pessoal ? ", sem a taxa do cartão" : ""}</em></div>
+      <div class="cartao"><small>Saiu em ${MESES[i]}</small><strong>${reais(saidas[i])}</strong><em>${pessoal ? "contas pagas: pessoal" : `contas, entregas e taxas: ${NATUREZAS[filtro.natureza].toLowerCase()}`}</em></div>
       <div class="cartao"><small>Saldo de ${MESES[i]}</small><strong>${reais(entradas[i] - saidas[i])}</strong><em>${entradas[i] >= saidas[i] ? "▲ sobrou" : "▼ faltou"}</em></div>
+    </div>
+    <div class="grade">
+      <div><div class="cartao" style="margin-bottom:12px"><h2>Para onde foi em ${MESES[i]}</h2>${ranking(pagas.filter(c => c.pago_em.startsWith(mm)), c => c.categoria, c => c.valor, 20)}</div>
+        ${cartaoTaxas(vendas, mm, `em ${MESES[i]}`)}</div>
+      <div class="cartao"><h2>Extrato de ${MESES[i]}</h2><div class="extrato" tabindex="0"><table>${extrato.map(x => `<tr><td>${dataBR(x.data).slice(0, 5)}</td><td>${esc(x.nome)}</td><td class="n">${x.valor < 0 ? "− " : "+ "}${reais(Math.abs(x.valor))}</td></tr>`).join("") || "<tr><td>Sem movimento.</td></tr>"}</table></div></div>
+    </div>
+
+    <h2 class="do-ano">O ano de ${ano}</h2>
+    <div class="grade">
+      <div class="cartao"><small>Entrou no ano</small><strong>${reais(soma(entradas, x => x))}</strong></div>
+      <div class="cartao"><small>Saiu no ano</small><strong>${reais(soma(saidas, x => x))}</strong></div>
+      <div class="cartao"><small>Saldo do ano</small><strong>${reais(soma(entradas, x => x) - soma(saidas, x => x))}</strong><em>${soma(entradas, x => x) >= soma(saidas, x => x) ? "▲ sobrou" : "▼ faltou"}</em></div>
     </div>
     <div class="cartao" style="margin-bottom:12px"><h2>Entradas e saídas em ${ano}</h2>
       <div class="legenda"><span><i style="background:var(--serie2)"></i>Entradas</span><span><i style="background:var(--serie1)"></i>Saídas</span></div>
@@ -1086,10 +1164,11 @@ function telaCaixa(main) {
         ${MESES.map((n, k) => `<tr><td>${n}</td><td class="n">${reais(entradas[k])}</td><td class="n">${reais(saidas[k])}</td><td class="n">${reais(entradas[k] - saidas[k])}</td></tr>`).join("")}</table></details>
     </div>
     <div class="grade">
-      <div class="cartao"><h2>Para onde foi em ${MESES[i]}</h2>${ranking(pagas.filter(c => c.pago_em.startsWith(mm)), c => c.categoria, c => c.valor, 8)}</div>
-      <div class="cartao rolagem"><h2>Extrato de ${MESES[i]}</h2><table>${extrato.map(x => `<tr><td>${dataBR(x.data).slice(0, 5)}</td><td>${esc(x.nome)}</td><td class="n">${x.valor < 0 ? "− " : "+ "}${reais(Math.abs(x.valor))}</td></tr>`).join("") || "<tr><td>Sem movimento.</td></tr>"}</table></div>
+      <div class="cartao"><h2>Para onde foi em ${ano}</h2>${ranking(pagas, c => c.categoria, c => c.valor, 20)}</div>
+      ${cartaoTaxas(vendas, `${ano}-`, `em ${ano}`, true)}
     </div>`;
 
+  ligarTaxas(main);
   for (const s of main.querySelectorAll(".topo select"))
     s.onchange = () => { filtro[s.id] = s.id === "natureza" ? s.value : Number(s.value); desenhar(); };
   for (const m of main.querySelectorAll(".mes"))

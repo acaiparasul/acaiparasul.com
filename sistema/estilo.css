@@ -185,3 +185,8 @@ td.filho{padding-left:24px}
 }
 .entrega, .passo-por, .passo-tipo { display: flex; flex-direction: column; gap: 6px; }
 .passo-por[hidden], .passo-tipo[hidden] { display: none; }
+#config-taxas { margin-top: 10px; }
+#config-taxas summary { cursor: pointer; color: var(--vinho); font-weight: 600; }
+tr.fecho td { font-weight: 600; }
+.extrato { max-height: 460px; overflow-y: auto; padding-right: 6px; }
+h2.do-ano { margin: 24px 0 12px; border-top: 2px solid var(--cinza); padding-top: 16px; }
