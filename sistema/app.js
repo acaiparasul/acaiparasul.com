@@ -538,6 +538,10 @@ function formVenda(origem) {
   // O que o cliente paga (e passa na maquininha): os produtos, mais a entrega quando é por conta dele.
   const cobrado = lista => soma(lista, i => i.total) + (entrega.por === "cliente" ? valorEntrega() : 0);
   const somar = () => {
+    // Bandeira só existe no cartão. Numa correção sem trocar a forma, o que estava gravado fica.
+    const cartao = form.forma.value.startsWith("Cartão");
+    form.bandeira.closest("label").hidden = !cartao;
+    if (!cartao && !(origem && form.forma.value === origem.forma_pagamento)) form.bandeira.value = "";
     const lista = lerItens();
     const total = soma(lista, i => i.total) + ajusteEntrega(entrega.por, valorEntrega());
     main.querySelector("#total").textContent = reais(total);
