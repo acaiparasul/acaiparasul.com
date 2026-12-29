@@ -433,7 +433,7 @@ function formVenda(origem) {
           <label>Valor da entrega<input name="frete" inputmode="decimal" value="${origem?.frete || ""}"></label>
         </div>
       </div>
-      <div class="duas">
+      <div class="duas pagamento">
         <label>Pagamento<select name="forma">${opcoes(formas, origem?.forma_pagamento || "Pix")}</select></label>
         <label>Bandeira<select name="bandeira"><option value="">—</option>${opcoes(bandeiras, origem?.bandeira)}</select></label>
       </div>
