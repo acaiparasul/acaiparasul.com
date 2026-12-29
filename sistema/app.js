@@ -401,7 +401,12 @@ function formVenda(origem) {
   const nomes = [...porNome.keys()].sort((a, b) => vendeu(b) - vendeu(a) || a.localeCompare(b));
   const acharNome = texto => acharIgual(nomes, texto);
   const formas = todasFormas();
-  const bandeiras = [...new Set([...BANDEIRAS, ...db.taxas.map(t => t.bandeira).filter(Boolean)])];
+  // Bandeira ativa é a que tem taxa cadastrada para aquela forma. A venda antiga mantém a dela.
+  const ativas = forma => {
+    const lista = db.taxas.filter(t => t.forma === forma && t.bandeira).map(t => t.bandeira);
+    if (origem?.bandeira && origem.forma_pagamento === forma && !lista.includes(origem.bandeira)) lista.push(origem.bandeira);
+    return lista.sort((a, b) => (BANDEIRAS.indexOf(a) + 1 || 99) - (BANDEIRAS.indexOf(b) + 1 || 99));
+  };
   const opcoes = (lista, atual) => lista.map(x => `<option ${x === atual ? "selected" : ""}>${esc(x)}</option>`).join("");
 
   const corpo = `
@@ -435,7 +440,7 @@ function formVenda(origem) {
       </div>
       <div class="duas pagamento">
         <label>Pagamento<select name="forma">${opcoes(formas, origem?.forma_pagamento || "Pix")}</select></label>
-        <label>Bandeira<select name="bandeira"><option value="">—</option>${opcoes(bandeiras, origem?.bandeira)}</select></label>
+        <label>Bandeira<select name="bandeira"><option value="">Escolha</option>${opcoes(ativas(origem?.forma_pagamento || "Pix"), origem?.bandeira)}</select><small>Outra bandeira? Cadastre a taxa em Ajustes.</small></label>
       </div>
       <div class="total"><span id="taxa"></span><strong id="total" aria-live="polite"></strong></div>`;
 
@@ -452,6 +457,8 @@ function formVenda(origem) {
       && avisarParecidos(form, digitado, "Salvar como cliente novo", c => { form.cliente.value = c.nome; })) throw new Error("confira o nome do cliente");
     const lista = lerItens();
     const frete = numero(form.frete.value);
+    const semTrocar = origem && form.forma.value === origem.forma_pagamento;
+    if (form.forma.value.startsWith("Cartão") && !form.bandeira.value && !semTrocar) throw new Error("escolha a bandeira do cartão");
     // Corrigindo venda antiga com frete sem tipo, dá para salvar sem mexer na entrega.
     const antiga = Boolean(origem) && !origem.frete_por && Number(origem.frete) > 0 && entrega.tem === null;
     const falta = antiga || entrega.tem === false ? "" : entrega.tem === null ? "marque se tem taxa de entrega"
@@ -474,7 +481,7 @@ function formVenda(origem) {
     const data = form.data.value;
     await Dados.salvarVenda({
       data, cliente: form.cliente.value.trim(), forma: form.forma.value, observacao: form.observacao.value.trim() || null,
-      bandeira: form.bandeira.value || null, frete: entrega.tem || antiga ? frete : 0,
+      bandeira: form.forma.value.startsWith("Cartão") || semTrocar ? form.bandeira.value || null : null, frete: entrega.tem || antiga ? frete : 0,
       entrega_tipo: entrega.tem ? entrega.tipo : antiga ? origem.entrega_tipo || null : null, frete_por: entrega.tem ? entrega.por : null,
       taxa_valor: Math.round(cobrado(lista) * taxa() * 100) / 100, itens: lista,
     });
@@ -541,7 +548,12 @@ function formVenda(origem) {
     // Bandeira só existe no cartão. Numa correção sem trocar a forma, o que estava gravado fica.
     const cartao = form.forma.value.startsWith("Cartão");
     form.bandeira.closest("label").hidden = !cartao;
-    if (!cartao && !(origem && form.forma.value === origem.forma_pagamento)) form.bandeira.value = "";
+    const escolhida = form.bandeira.value, opcoesBandeira = cartao ? ativas(form.forma.value) : [];
+    if (form.bandeira.dataset.forma !== form.forma.value) {
+      form.bandeira.dataset.forma = form.forma.value;
+      form.bandeira.innerHTML = `<option value="">Escolha</option>${opcoesBandeira.map(b => `<option>${esc(b)}</option>`).join("")}`;
+      form.bandeira.value = origem && form.forma.value === origem.forma_pagamento ? origem.bandeira || "" : opcoesBandeira.includes(escolhida) ? escolhida : "";
+    }
     const lista = lerItens();
     const total = soma(lista, i => i.total) + ajusteEntrega(entrega.por, valorEntrega());
     main.querySelector("#total").textContent = reais(total);
@@ -1095,19 +1107,22 @@ function telaAjustes(main) {
     const taxas = db.taxas.filter(t => t.forma === forma);
     const cartao = forma.startsWith("Cartão");
     const bandeiras = cartao || taxas.some(t => t.bandeira)
-      ? [...new Set([...(cartao ? BANDEIRAS : []), ...taxas.map(t => t.bandeira).filter(Boolean), ""])] : [""];
+      ? [...new Set([...(cartao ? BANDEIRAS : []), ...taxas.map(t => t.bandeira).filter(Boolean), ...(cartao ? [] : [""])])] : [""];
     const linhas = bandeiras.map(bandeira => ({ bandeira, t: taxas.find(t => t.bandeira === bandeira) }));
     const valores = [...new Set(taxas.filter(t => Number(t.taxa) > 0).map(t => Number(t.taxa)))].sort((a, b) => a - b);
     const resumo = !valores.length ? "Sem taxa" : valores.length === 1 ? `${porExtenso(valores[0])}%` : `${porExtenso(valores[0])}% a ${porExtenso(valores.at(-1))}%`;
-    return { forma, linhas, resumo, criada: !FORMAS_FIXAS.includes(forma) };
+    return { forma, cartao, linhas, resumo, criada: !FORMAS_FIXAS.includes(forma) };
   });
   main.innerHTML = `<div class="topo"><h1>Ajustes</h1></div>
     <div class="ajustes"><div class="cartao"><h2>Formas de pagamento</h2>
       <p class="sub">Toque em uma forma para ver e mudar a taxa. Vale para as próximas vendas; as já lançadas não mudam.</p>
       ${grupos.map((g, k) => `<details data-k="${k}" ${abertas.has(g.forma) ? "open" : ""}><summary><span>${esc(g.forma)}</span><em>${g.resumo}</em></summary>
         <form data-k="${k}">
-          ${g.linhas.map((l, n) => `<label class="linha-taxa"><span>${esc(l.bandeira || (g.linhas.length > 1 ? "Outras bandeiras" : "Taxa"))}</span>
-            <span><input name="t${n}" inputmode="decimal" autocomplete="off" placeholder="0" value="${l.t && Number(l.t.taxa) > 0 ? porExtenso(l.t.taxa) : ""}"> %</span></label>`).join("")}
+          ${g.cartao ? `<p class="sub">Desmarque a bandeira que ele não usa: ela some da venda.</p>` : ""}
+          ${g.linhas.map((l, n) => `<div class="linha-taxa">${g.cartao
+              ? `<label class="liga"><input type="checkbox" name="a${n}" ${l.t ? "checked" : ""}> <span>${esc(l.bandeira)}</span></label>`
+              : `<span>${esc(l.bandeira || (g.linhas.length > 1 ? "Outras bandeiras" : "Taxa"))}</span>`}
+            <span><input name="t${n}" inputmode="decimal" autocomplete="off" aria-label="Taxa de ${esc(l.bandeira || g.forma)}" placeholder="0" ${g.cartao && !l.t ? "disabled" : ""} value="${l.t && Number(l.t.taxa) > 0 ? porExtenso(l.t.taxa) : ""}"> %</span></div>`).join("")}
           <p role="alert" class="atraso"></p>
           <div class="acoes"><button class="principal">Salvar</button>
             ${g.forma.startsWith("Cartão") ? `<button type="button" class="leve" data-bandeira="${k}">+ Outra bandeira</button>` : ""}
@@ -1119,13 +1134,22 @@ function telaAjustes(main) {
     const { forma } = grupos[d.dataset.k];
     d.open ? abertas.add(forma) : abertas.delete(forma);
   };
+  for (const caixa of main.querySelectorAll(".liga input")) caixa.onchange = () => {
+    const campoTaxa = caixa.form[caixa.name.replace("a", "t")];
+    campoTaxa.disabled = !caixa.checked;
+    if (caixa.checked) campoTaxa.focus(); else campoTaxa.value = "";
+  };
   for (const form of main.querySelectorAll("form[data-k]")) form.onsubmit = async e => {
     e.preventDefault();
     const g = grupos[form.dataset.k], botao = form.querySelector(".principal"), alerta = form.querySelector("[role=alert]");
     botao.disabled = true; alerta.textContent = "";
     try {
       // Confere todos os campos antes de gravar o primeiro.
-      const lidos = g.linhas.map((l, n) => { const texto = form[`t${n}`].value.trim(); return { ...l, taxa: texto ? lerTaxa(texto) : null }; });
+      const lidos = g.linhas.map((l, n) => {
+        const texto = form[`t${n}`].value.trim(), ligada = !g.cartao || form[`a${n}`].checked;
+        if (g.cartao && ligada && !texto) throw new Error(`escreva a taxa da ${l.bandeira} ou desmarque a bandeira`);
+        return { ...l, taxa: ligada && texto ? lerTaxa(texto) : null };
+      });
       for (const l of lidos) {
         if (l.t && l.taxa === null) {
           if (g.criada && !l.bandeira) await Dados.salvarTaxa(l.t.id, { forma: g.forma, bandeira: "", taxa: 0 });
@@ -1134,7 +1158,7 @@ function telaAjustes(main) {
           await Dados.salvarTaxa(l.t?.id, { forma: g.forma, bandeira: l.bandeira, taxa: l.taxa });
         }
       }
-      db = await Dados.carregar(); desenhar(); avisar("Taxas salvas.");
+      db = await Dados.carregar(); desenhar(); avisar("Salvo.");
     } catch (erro) { botao.disabled = false; alerta.textContent = `Não salvou: ${erro.message}`; }
   };
   main.querySelector("#nova-forma").onclick = () => abrirJanela("Nova forma de pagamento",

@@ -196,7 +196,10 @@ td.filho{padding-left:24px}
 .ajustes summary em { margin-left: auto; font-style: normal; font-weight: 400; font-size: 14px; color: var(--apagado, #7A6070); }
 .ajustes details form { padding: 0 0 14px 20px; }
 .ajustes .linha-taxa { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px; }
-.ajustes .linha-taxa input { width: 90px; text-align: right; }
+.ajustes .linha-taxa input[inputmode] { width: 90px; text-align: right; }
+.ajustes .liga { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
+.ajustes .liga input { width: 20px; height: 20px; accent-color: var(--vinho); }
+.ajustes .linha-taxa input:disabled { background: var(--cinza); }
 .ajustes .acoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ajustes #nova-forma { margin-top: 14px; }
 tr.fecho td { font-weight: 600; }
