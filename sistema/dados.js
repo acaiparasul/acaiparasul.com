@@ -34,7 +34,8 @@
       const prospectos = await tudo("prospectos", "*", "nome").catch(() => null);
       const insumos = await tudo("insumos", "*", "nome", "nome").catch(() => null);
       const lotes = await tudo("lotes", "*", "fabricado_em").catch(() => null);
-      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas, metas, prospectos, insumos, lotes };
+      const estoque = await tudo("estoque_mov", "*", "data").catch(() => null);
+      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas, metas, prospectos, insumos, lotes, estoque };
     },
     async salvarVenda(v) { ok(await sb.rpc("salvar_venda", { v })); },
     async cancelarVenda(id) { ok(await sb.from("vendas").update({ cancelada: true }).eq("id", id)); },
@@ -59,6 +60,7 @@
       ok(id ? await sb.from("lotes").update(campos).eq("id", id) : await sb.from("lotes").insert(campos));
     },
     async excluirLote(id) { ok(await sb.from("lotes").delete().eq("id", id)); },
+    async salvarEstoque(lista) { ok(await sb.from("estoque_mov").insert(lista)); },
     async salvarTaxa(id, campos) {
       ok(id ? await sb.from("taxas_pagamento").update(campos).eq("id", id) : await sb.from("taxas_pagamento").insert(campos));
     },
@@ -135,9 +137,20 @@
       for (const n of fichas.novos) memoria.produtos.push({ id: memoria.produtos.length + 1, ativo: true, custo: null, ...n });
       for (const x of fichas.fichas)
         for (const pr of memoria.produtos) if (pr.nome.toLowerCase() === x.nome.toLowerCase() && pr.tamanho === x.tamanho && x.tipos.includes(pr.tipo)) pr.ficha = x.ficha;
+      // Só na demonstração: contagens inventadas em 01/12, para o estoque aparecer preenchido.
+      memoria.estoque = [];
+      const exemploDe = (nome, tamanho, quantidade, propria) => {
+        const vezes = x => memoria.vendas.reduce((n, v) => n + v.itens.filter(i => i.produto_nome === x.nome && i.tamanho === x.tamanho && (i.tipo || "") === (x.tipo || "") && v.data > "2026-10").length, 0);
+        const p = memoria.produtos.filter(x => x.ativo && x.nome === nome && x.tamanho === tamanho).sort((a, b) => vezes(b) - vezes(a))[0];
+        if (!p) return;
+        p.producao_propria = propria;
+        memoria.estoque.push({ id: memoria.estoque.length + 1, produto_nome: p.nome, tipo: p.tipo || "", tamanho: p.tamanho || "", especie: "contagem", data: "2026-12-01", quantidade });
+      };
+      for (const [n, t, q] of [["Açaí Tradicional", "5L", 130], ["Açaí Tradicional", "300ml", 60], ["Açaí com Morango", "5L", 16], ["Açaí Tradicional", "1L", 25], ["Açaí Tradicional", "10L", 24], ["Casadinho", "4L", 7]]) exemploDe(n, t, q, true);
+      exemploDe("Morango Congelado", "1Kg", 30, false);
       return memoria;
     },
-    async salvarVenda(v) { memoria.vendas.push(nova(v, memoria.vendas.length + 1, memoria.clientes)); },
+    async salvarVenda(v) { memoria.vendas.push({ ...nova(v, memoria.vendas.length + 1, memoria.clientes), criado_em: new Date().toISOString() }); },
     async cancelarVenda(id) { memoria.vendas.find(v => v.id === id).cancelada = true; },
     async salvarCliente(c) {
       if (c.id) return void Object.assign(memoria.clientes.find(x => x.id === c.id), c);
@@ -150,9 +163,10 @@
     async excluirConta(id) { memoria.contas = memoria.contas.filter(x => x.id !== id); },
     async salvarLote(id, campos) {
       if (id) Object.assign(memoria.lotes.find(x => x.id === id), campos);
-      else memoria.lotes.push({ ...campos, id: Math.max(0, ...memoria.lotes.map(x => x.id)) + 1 });
+      else memoria.lotes.push({ ...campos, criado_em: new Date().toISOString(), id: Math.max(0, ...memoria.lotes.map(x => x.id)) + 1 });
     },
     async excluirLote(id) { memoria.lotes = memoria.lotes.filter(x => x.id !== id); },
+    async salvarEstoque(lista) { for (const m of lista) memoria.estoque.push({ ...m, criado_em: new Date().toISOString(), id: memoria.estoque.length + 1 }); },
     async salvarTaxa(id, campos) {
       if (id) Object.assign(memoria.taxas.find(x => x.id === id), campos);
       else memoria.taxas.push({ ...campos, id: Math.max(0, ...memoria.taxas.map(x => x.id)) + 1 });

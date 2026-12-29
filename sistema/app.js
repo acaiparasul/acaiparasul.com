@@ -80,7 +80,12 @@ function sugerir(input, opcoes) {
     caixa.hidden = true;
   });
 }
-const reais = n => (n || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+// O olhinho do topo esconde os valores nas páginas. Nas janelas de cadastro eles aparecem,
+// senão não dá para conferir o que se está lançando.
+let ocultarValores = localStorage.getItem("ocultarValores") === "1";
+const reais = n => ocultarValores && !document.querySelector("dialog[open]") ? "R$ ••••"
+  : (n || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const OLHO = fechado => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${fechado ? '<path d="M4 4l16 16"/>' : ""}</svg>`;
 const dataBR = d => d.split("-").reverse().join("/");
 const hoje = () => new Date().toLocaleDateString("sv-SE");
 const soma = (lista, f) => lista.reduce((t, x) => t + Number(f(x) || 0), 0);
@@ -152,18 +157,26 @@ function telaLogin(erro = "") {
   };
 }
 
-const PAGINAS = { painel: "Faturamento", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos", lotes: "Lotes", ajustes: "Ajustes" };
+const PAGINAS = { painel: "Faturamento", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos", lotes: "Lotes", estoque: "Estoque", ajustes: "Ajustes" };
 
 function desenhar() {
   aplicarFichas();
-  const pagina = PAGINAS[location.hash.slice(1)] ? location.hash.slice(1) : "painel";
+  // O Estoque só entra no menu depois que a tabela dele existir no banco.
+  const paginas = Object.entries(PAGINAS).filter(([k]) => k !== "estoque" || db.estoque);
+  const pagina = paginas.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : "painel";
   app.innerHTML = `<header><img src="logo.jpg" alt=""><b>APS</b>
-    <nav>${Object.entries(PAGINAS).map(([k, n]) => `<a href="#${k}" class="${k === pagina ? "ativo" : ""}">${n}</a>`).join("")}</nav>
+    <nav>${paginas.map(([k, n]) => `<a href="#${k}" class="${k === pagina ? "ativo" : ""}">${n}</a>`).join("")}</nav>
+    <button type="button" id="olho" aria-pressed="${ocultarValores}" aria-label="${ocultarValores ? "Mostrar valores" : "Ocultar valores"}" title="${ocultarValores ? "Mostrar valores" : "Ocultar valores"}">${OLHO(ocultarValores)}</button>
     ${Dados.demo ? "" : `<button id="sair">Sair</button>`}</header><main></main>`;
+  app.querySelector("#olho").onclick = () => {
+    ocultarValores = !ocultarValores;
+    localStorage.setItem("ocultarValores", ocultarValores ? "1" : "0");
+    desenhar();
+  };
   const sair = app.querySelector("#sair");
   if (sair) sair.onclick = async () => { await Dados.sair(); db = null; telaLogin(); };
   const main = app.querySelector("main");
-  ({ painel, vendas: listaVendas, contas: listaContas, caixa: telaCaixa, metas: telaMetas, prospeccao: telaProspeccao, clientes: listaClientes, produtos: listaProdutos, lotes: telaLotes, ajustes: telaAjustes })[pagina](main);
+  ({ painel, vendas: listaVendas, contas: listaContas, caixa: telaCaixa, metas: telaMetas, prospeccao: telaProspeccao, clientes: listaClientes, produtos: listaProdutos, lotes: telaLotes, estoque: telaEstoque, ajustes: telaAjustes })[pagina](main);
   if (Dados.demo) main.insertAdjacentHTML("afterbegin", `<p class="aviso">Modo demonstração: dados da planilha, neste computador. Nada é gravado.</p>`);
 }
 

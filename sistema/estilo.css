@@ -207,3 +207,27 @@ tr.fecho td { font-weight: 600; }
 /* O extrato ocupa a altura que sobra ao lado da coluna da esquerda, sem esticar a tela. */
 .extrato { flex: 1 1 0; min-height: 460px; overflow-y: auto; padding-right: 6px; }
 h2.do-ano { margin: 24px 0 12px; border-top: 2px solid var(--cinza); padding-top: 16px; }
+/* Termômetro do estoque: cor sempre acompanhada do texto. */
+.termo { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--cinza); border-radius: 0; padding: 12px 2px; color: inherit; font-weight: 400; }
+.termo .nome { font-weight: 600; }
+.termo .selo { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 99px; justify-self: end; background: var(--cinza); }
+.termo .barra { grid-column: 1 / -1; height: 8px; border-radius: 99px; background: var(--cinza); overflow: hidden; }
+.termo .barra i { display: block; height: 100%; border-radius: 99px; }
+.termo small { grid-column: 1 / -1; }
+.termo.vermelho .selo { background: #b3261e; color: #fff; }
+.termo.vermelho .barra i { background: #b3261e; }
+.termo.amarelo .selo { background: #f2c14e; color: #1a0a14; }
+.termo.amarelo .barra i { background: #f2c14e; }
+.termo.verde .selo { background: #2e7d4f; color: #fff; }
+.termo.verde .barra i { background: #2e7d4f; }
+.lista-estoque { max-height: 45vh; overflow-y: auto; }
+.lista-estoque label { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; margin: 0; padding: 6px 2px; border-bottom: 1px solid var(--cinza); }
+.lista-estoque label[hidden] { display: none; }
+.lista-estoque input[inputmode] { width: 80px; flex: none; text-align: right; }
+.lista-estoque .marca { justify-content: flex-start; }
+.lista-estoque .marca input { width: 20px; height: 20px; accent-color: var(--vinho); flex: none; }
+/* Com onze abas, o menu precisa de menos folga para caber numa linha. */
+@media (min-width: 761px) { nav a { padding: 8px 8px; font-size: 13.5px; } }
+header #olho { display: grid; place-items: center; flex: none; width: 38px; height: 38px; padding: 0; background: none; border: 0; color: #fff; }
+/* No celular o menu fica embaixo: o olhinho encosta à direita no topo. */
+@media (max-width: 760px) { header #olho { margin-left: auto; } }
