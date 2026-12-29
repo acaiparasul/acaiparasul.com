@@ -98,6 +98,10 @@ const TIPOS_ENTREGA = ["99", "Uber", "Particular"];
 // Formas que sempre aparecem na venda. Outras podem ser criadas em Ajustes.
 const FORMAS_FIXAS = ["Pix", "Pix na maquininha", "Dinheiro", "Cartão de Débito", "Cartão de Crédito", "Boleto", "Cortesia"];
 const todasFormas = () => [...new Set([...FORMAS_FIXAS, ...db.taxas.map(t => t.forma)])];
+// Formas que passam por uma maquininha. A chave é o que fica gravado junto da taxa: a Stone usa o vazio.
+const MAQUININHAS = { "": "Stone", InfinitePay: "InfinitePay", Link: "Link de pagamento" };
+const naMaquininha = forma => forma.startsWith("Cartão") || forma === "Pix na maquininha";
+const chaveMaquininha = nome => nome === "InfinitePay" || nome === "Link" ? nome : "";
 const numero = s => Number(String(s).replace(",", ".")) || 0;
 const chaveProduto = p => [p.nome, p.tamanho, p.tipo].filter(Boolean).join(" · ");
 
@@ -414,9 +418,14 @@ function formVenda(origem) {
   const nomes = [...porNome.keys()].sort((a, b) => vendeu(b) - vendeu(a) || a.localeCompare(b));
   const acharNome = texto => acharIgual(nomes, texto);
   const formas = todasFormas();
+  // Só pergunta a maquininha depois que o banco estiver preparado para guardá-la.
+  const comMaquininhas = Boolean(db.extrato);
+  let maquininha = origem?.maquininha || "";
+  const chave = () => chaveMaquininha(maquininha);
+  const taxasDa = forma => db.taxas.filter(t => t.forma === forma && (!naMaquininha(forma) || (t.maquininha || "") === chave()));
   // Bandeira ativa é a que tem taxa cadastrada para aquela forma. A venda antiga mantém a dela.
   const ativas = forma => {
-    const lista = db.taxas.filter(t => t.forma === forma && t.bandeira).map(t => t.bandeira);
+    const lista = taxasDa(forma).filter(t => t.bandeira).map(t => t.bandeira);
     if (origem?.bandeira && origem.forma_pagamento === forma && !lista.includes(origem.bandeira)) lista.push(origem.bandeira);
     return lista.sort((a, b) => (BANDEIRAS.indexOf(a) + 1 || 99) - (BANDEIRAS.indexOf(b) + 1 || 99));
   };
@@ -455,6 +464,10 @@ function formVenda(origem) {
         <label>Pagamento<select name="forma">${opcoes(formas, origem?.forma_pagamento || "Pix")}</select></label>
         <label>Bandeira<select name="bandeira"><option value="">Escolha</option>${opcoes(ativas(origem?.forma_pagamento || "Pix"), origem?.bandeira)}</select><small>Outra bandeira? Cadastre a taxa em Ajustes.</small></label>
       </div>
+      <div class="qual-maquininha">
+        <span class="rotulo">Qual maquininha?</span>
+        <div class="tamanhos escolha" role="group" aria-label="Qual maquininha">${Object.entries({ Stone: "Stone", InfinitePay: "InfinitePay", Link: "Link de pagamento" }).map(([k, n]) => `<button type="button" data-maquininha="${k}">${n}</button>`).join("")}</div>
+      </div>
       <div class="total"><span id="taxa"></span><strong id="total" aria-live="polite"></strong></div>`;
 
   const form = abrirJanela(origem ? "Corrigir venda" : "Nova venda", corpo, async form => {
@@ -471,6 +484,7 @@ function formVenda(origem) {
     const lista = lerItens();
     const frete = numero(form.frete.value);
     const semTrocar = origem && form.forma.value === origem.forma_pagamento;
+    if (comMaquininhas && naMaquininha(form.forma.value) && !maquininha && !semTrocar) throw new Error("marque qual maquininha");
     if (form.forma.value.startsWith("Cartão") && !form.bandeira.value && !semTrocar) throw new Error("escolha a bandeira do cartão");
     // Corrigindo venda antiga com frete sem tipo, dá para salvar sem mexer na entrega.
     const antiga = Boolean(origem) && !origem.frete_por && Number(origem.frete) > 0 && entrega.tem === null;
@@ -497,6 +511,7 @@ function formVenda(origem) {
       bandeira: form.forma.value.startsWith("Cartão") || semTrocar ? form.bandeira.value || null : null, frete: entrega.tem || antiga ? frete : 0,
       entrega_tipo: entrega.tem ? entrega.tipo : antiga ? origem.entrega_tipo || null : null, frete_por: entrega.tem ? entrega.por : null,
       taxa_valor: Math.round(cobrado(lista) * taxa() * 100) / 100, itens: lista,
+      ...(comMaquininhas ? { maquininha: naMaquininha(form.forma.value) ? maquininha || null : null } : {}),
     });
     if (origem) await Dados.cancelarVenda(origem.id);
     return () => {
@@ -534,11 +549,11 @@ function formVenda(origem) {
   const taxa = () => {
     const forma = form.forma.value, bandeira = form.bandeira.value;
     // Corrigindo uma venda com a mesma forma e bandeira, vale a porcentagem da época.
-    if (origem && forma === origem.forma_pagamento && bandeira === (origem.bandeira || "")) {
+    if (origem && forma === origem.forma_pagamento && bandeira === (origem.bandeira || "") && maquininha === (origem.maquininha || "")) {
       const base = totalProdutos(origem) + (origem.frete_por === "cliente" ? Number(origem.frete) : 0);
       return base ? Number(origem.taxa_valor || 0) / base : 0;
     }
-    const daForma = db.taxas.filter(x => x.forma === forma);
+    const daForma = taxasDa(forma);
     const geral = daForma.find(x => !x.bandeira);
     // Sem bandeira escolhida, o cartão usa a da Visa; bandeira escolhida sem taxa não pega a de outra.
     const t = bandeira ? daForma.find(x => x.bandeira === bandeira) || geral
@@ -561,9 +576,16 @@ function formVenda(origem) {
     // Bandeira só existe no cartão. Numa correção sem trocar a forma, o que estava gravado fica.
     const cartao = form.forma.value.startsWith("Cartão");
     form.bandeira.closest("label").hidden = !cartao;
+    const passa = comMaquininhas && naMaquininha(form.forma.value);
+    main.querySelector(".qual-maquininha").hidden = !passa;
+    // Link de pagamento só existe no crédito.
+    const link = main.querySelector('[data-maquininha="Link"]');
+    link.hidden = form.forma.value !== "Cartão de Crédito";
+    if (link.hidden && maquininha === "Link") maquininha = "";
+    for (const b of main.querySelectorAll("[data-maquininha]")) b.setAttribute("aria-pressed", b.dataset.maquininha === maquininha);
     const escolhida = form.bandeira.value, opcoesBandeira = cartao ? ativas(form.forma.value) : [];
-    if (form.bandeira.dataset.forma !== form.forma.value) {
-      form.bandeira.dataset.forma = form.forma.value;
+    if (form.bandeira.dataset.forma !== `${form.forma.value}|${chave()}`) {
+      form.bandeira.dataset.forma = `${form.forma.value}|${chave()}`;
       form.bandeira.innerHTML = `<option value="">Escolha</option>${opcoesBandeira.map(b => `<option>${esc(b)}</option>`).join("")}`;
       form.bandeira.value = origem && form.forma.value === origem.forma_pagamento ? origem.bandeira || "" : opcoesBandeira.includes(escolhida) ? escolhida : "";
     }
@@ -591,6 +613,11 @@ function formVenda(origem) {
   for (const b of main.querySelectorAll("[data-tem]")) b.onclick = () => responder("tem", b.dataset.tem === "sim");
   for (const b of main.querySelectorAll("[data-por]")) b.onclick = () => responder("por", b.dataset.por);
   for (const b of main.querySelectorAll("[data-entrega]")) b.onclick = () => responder("tipo", b.dataset.entrega);
+  for (const b of main.querySelectorAll("[data-maquininha]")) b.onclick = () => {
+    maquininha = b.dataset.maquininha;
+    main.querySelector("[role=alert]").textContent = "";
+    somar();
+  };
   marcarEntrega();
   const linha = (i = {}) => {
     const l = document.createElement("div");
@@ -1084,15 +1111,37 @@ function listaContas(main) {
       confirmar("Excluir conta", `Excluir "${c.descricao}" de ${dataBR(c.vencimento)}? Não dá para desfazer.`, "Excluir", () => Dados.excluirConta(c.id)); };
 }
 
-// Quanto ficou para a maquininha, por operação e bandeira. A taxa de cada venda é a gravada nela.
-function cartaoTaxas(vendas, periodo, rotulo) {
-  const comTaxa = vendas.filter(v => Number(v.taxa_valor) > 0);
+// Até onde vai o extrato enviado de cada maquininha.
+const extratoAte = () => {
+  const ate = {};
+  for (const p of db.extrato || []) if (!ate[p.maquininha] || p.data > ate[p.maquininha]) ate[p.maquininha] = p.data;
+  return ate;
+};
+
+// As taxas pagas: dentro do período dos extratos vale o que a maquininha cobrou de verdade,
+// com ou sem venda lançada. Depois disso, a taxa calculada em cada venda. Uma nunca soma com a outra.
+function taxasCobradas(vendas) {
+  const ate = extratoAte();
+  const ultimo = Object.values(ate).sort().at(-1) || "";
+  const coberta = v => /^(Cartão|Pix)/.test(v.forma_pagamento || "")
+    && v.data <= (v.maquininha ? ate[v.maquininha === "Stone" ? "Stone" : "InfinitePay"] || "" : ultimo);
+  return [
+    ...(db.extrato || []).filter(p => Number(p.taxa) > 0).map(p => ({ data: p.data, nome: p.maquininha, operacao: p.operacao,
+      bandeira: p.bandeira, vendido: Number(p.valor), taxa: Number(p.taxa) })),
+    ...vendas.filter(v => Number(v.taxa_valor) > 0 && !coberta(v)).map(v => ({ data: v.data, nome: v.cliente_nome,
+      operacao: v.forma_pagamento || "Não informado", bandeira: v.bandeira || "",
+      vendido: totalProdutos(v) + (v.frete_por === "cliente" ? Number(v.frete) : 0), taxa: Number(v.taxa_valor) })),
+  ];
+}
+
+// Quanto ficou para a maquininha, por operação e bandeira.
+function cartaoTaxas(cobradas, periodo, rotulo) {
   const grupos = new Map();
-  for (const v of comTaxa.filter(x => x.data.startsWith(periodo))) {
-    const chave = `${v.forma_pagamento || "Não informado"}|${v.bandeira || ""}`;
+  for (const x of cobradas.filter(t => t.data.startsWith(periodo))) {
+    const chave = `${x.operacao}|${x.bandeira || ""}`;
     const g = grupos.get(chave) || { vendido: 0, taxa: 0 };
-    g.vendido += totalProdutos(v) + (v.frete_por === "cliente" ? Number(v.frete) : 0);
-    g.taxa += Number(v.taxa_valor);
+    g.vendido += x.vendido;
+    g.taxa += x.taxa;
     grupos.set(chave, g);
   }
   const lista = [...grupos].sort((a, b) => b[1].taxa - a[1].taxa);
@@ -1102,6 +1151,37 @@ function cartaoTaxas(vendas, periodo, rotulo) {
       ${lista.map(([k, g]) => { const [forma, bandeira] = k.split("|"); return `<tr><td>${esc(forma)}${bandeira ? `<br><small>${esc(bandeira)}</small>` : ""}</td><td class="n">${reais(g.vendido)}</td><td class="n">${reais(g.taxa)}</td></tr>`; }).join("")
         || `<tr><td colspan="3">Nenhuma taxa neste período.</td></tr>`}
       ${lista.length ? `<tr class="fecho"><td>Total</td><td class="n">${reais(soma(lista, x => x[1].vendido))}</td><td class="n">${reais(soma(lista, x => x[1].taxa))}</td></tr>` : ""}</table></div>`;
+}
+
+// Envio dos extratos, em Ajustes. Mandar o mesmo arquivo de novo não duplica nada.
+function cartaoExtratos() {
+  const linhas = ["Stone", "InfinitePay"].map(m => {
+    const l = db.extrato.filter(p => p.maquininha === m);
+    return l.length ? `<tr><td>${m}<br><small>até ${dataBR(extratoAte()[m])}</small></td><td class="n">${l.length}</td><td class="n">${reais(soma(l, p => Number(p.taxa)))}</td></tr>`
+      : `<tr><td>${m}</td><td class="n">0</td><td class="n">—</td></tr>`;
+  });
+  return `<div class="cartao"><h2>Extratos das maquininhas</h2>
+    <p class="sub">Uma vez por mês, envie o relatório de vendas da Stone e o da InfinitePay (.csv ou .xlsx). O Caixa passa a usar a taxa cobrada de verdade.</p>
+    <table><tr><th>Maquininha</th><th class="n">Pagamentos</th><th class="n">Taxa total</th></tr>${linhas.join("")}</table>
+    <label>Enviar extrato<input type="file" id="arquivo-extrato" accept=".csv,.xlsx" multiple></label>
+    <p id="aviso-extrato" role="status"></p></div>`;
+}
+function ligarExtratos(main) {
+  const campo = main.querySelector("#arquivo-extrato");
+  if (!campo) return;
+  campo.onchange = async () => {
+    const aviso = main.querySelector("#aviso-extrato");
+    campo.disabled = true; aviso.textContent = "Lendo…";
+    try {
+      const lidos = [];
+      for (const arquivo of campo.files) lidos.push(...await lerExtrato(arquivo));
+      const conhecidas = new Set(db.extrato.map(p => p.chave));
+      const novos = [...new Map(lidos.filter(p => !conhecidas.has(p.chave)).map(p => [p.chave, p])).values()];
+      if (novos.length) await Dados.incluirExtrato(novos);
+      db = await Dados.carregar(); desenhar();
+      avisar(novos.length ? `${novos.length} pagamento(s) novo(s).` : "Nada novo nesse arquivo.");
+    } catch (erro) { campo.disabled = false; campo.value = ""; aviso.textContent = `Não deu certo: ${erro.message}`; }
+  };
 }
 
 const BANDEIRAS = ["VISA", "MASTERCARD", "ELO", "HIPER", "HIPERCARD", "AMERICANEXPRESS"];
@@ -1116,20 +1196,25 @@ function lerTaxa(texto) {
 function telaAjustes(main) {
   const abertas = filtro.ajustesAbertos ||= new Set();
   const formas = todasFormas();
-  const grupos = formas.map(forma => {
-    const taxas = db.taxas.filter(t => t.forma === forma);
+  // Com as maquininhas no banco, cartão e Pix na maquininha têm um quadro para cada uma.
+  const quadros = formas.flatMap(forma => !db.extrato || !naMaquininha(forma) ? [{ forma, chave: "", nome: forma }]
+    : Object.entries(MAQUININHAS).filter(([k]) => k !== "Link" || forma === "Cartão de Crédito")
+      .map(([chave, m]) => ({ forma, chave, nome: `${forma} · ${m}` })));
+  const grupos = quadros.map(({ forma, chave, nome }) => {
+    const taxas = db.taxas.filter(t => t.forma === forma && (!db.extrato || !naMaquininha(forma) || (t.maquininha || "") === chave));
     const cartao = forma.startsWith("Cartão");
     const bandeiras = cartao || taxas.some(t => t.bandeira)
       ? [...new Set([...(cartao ? BANDEIRAS : []), ...taxas.map(t => t.bandeira).filter(Boolean), ...(cartao ? [] : [""])])] : [""];
     const linhas = bandeiras.map(bandeira => ({ bandeira, t: taxas.find(t => t.bandeira === bandeira) }));
     const valores = [...new Set(taxas.filter(t => Number(t.taxa) > 0).map(t => Number(t.taxa)))].sort((a, b) => a - b);
     const resumo = !valores.length ? "Sem taxa" : valores.length === 1 ? `${porExtenso(valores[0])}%` : `${porExtenso(valores[0])}% a ${porExtenso(valores.at(-1))}%`;
-    return { forma, cartao, linhas, resumo, criada: !FORMAS_FIXAS.includes(forma) };
+    return { forma, nome, cartao, linhas, resumo, criada: !FORMAS_FIXAS.includes(forma),
+      extra: db.extrato ? { maquininha: chave } : {} };
   });
   main.innerHTML = `<div class="topo"><h1>Ajustes</h1></div>
     <div class="ajustes"><div class="cartao"><h2>Formas de pagamento</h2>
       <p class="sub">Toque em uma forma para ver e mudar a taxa. Vale para as próximas vendas; as já lançadas não mudam.</p>
-      ${grupos.map((g, k) => `<details data-k="${k}" ${abertas.has(g.forma) ? "open" : ""}><summary><span>${esc(g.forma)}</span><em>${g.resumo}</em></summary>
+      ${grupos.map((g, k) => `<details data-k="${k}" ${abertas.has(g.nome) ? "open" : ""}><summary><span>${esc(g.nome)}</span><em>${g.resumo}</em></summary>
         <form data-k="${k}">
           ${g.cartao ? `<p class="sub">Desmarque a bandeira que ele não usa: ela some da venda.</p>` : ""}
           ${g.linhas.map((l, n) => `<div class="linha-taxa">${g.cartao
@@ -1141,11 +1226,13 @@ function telaAjustes(main) {
             ${g.forma.startsWith("Cartão") ? `<button type="button" class="leve" data-bandeira="${k}">+ Outra bandeira</button>` : ""}
             ${g.criada ? `<button type="button" class="leve" data-remover="${k}">Excluir esta forma</button>` : ""}</div>
         </form></details>`).join("")}
-      <button type="button" id="nova-forma">+ Nova forma de pagamento</button></div></div>`;
+      <button type="button" id="nova-forma">+ Nova forma de pagamento</button></div>
+    ${db.extrato ? cartaoExtratos() : ""}</div>`;
+  ligarExtratos(main);
 
   for (const d of main.querySelectorAll("details[data-k]")) d.ontoggle = () => {
-    const { forma } = grupos[d.dataset.k];
-    d.open ? abertas.add(forma) : abertas.delete(forma);
+    const { nome } = grupos[d.dataset.k];
+    d.open ? abertas.add(nome) : abertas.delete(nome);
   };
   for (const caixa of main.querySelectorAll(".liga input")) caixa.onchange = () => {
     const campoTaxa = caixa.form[caixa.name.replace("a", "t")];
@@ -1165,10 +1252,10 @@ function telaAjustes(main) {
       });
       for (const l of lidos) {
         if (l.t && l.taxa === null) {
-          if (g.criada && !l.bandeira) await Dados.salvarTaxa(l.t.id, { forma: g.forma, bandeira: "", taxa: 0 });
+          if (g.criada && !l.bandeira) await Dados.salvarTaxa(l.t.id, { forma: g.forma, bandeira: "", taxa: 0, ...g.extra });
           else await Dados.excluirTaxa(l.t.id);
         } else if (l.taxa !== null && (!l.t || Number(l.t.taxa) !== l.taxa)) {
-          await Dados.salvarTaxa(l.t?.id, { forma: g.forma, bandeira: l.bandeira, taxa: l.taxa });
+          await Dados.salvarTaxa(l.t?.id, { forma: g.forma, bandeira: l.bandeira, taxa: l.taxa, ...g.extra });
         }
       }
       db = await Dados.carregar(); desenhar(); avisar("Salvo.");
@@ -1185,13 +1272,13 @@ function telaAjustes(main) {
     });
   for (const b of main.querySelectorAll("[data-bandeira]")) b.onclick = () => {
     const g = grupos[b.dataset.bandeira];
-    abrirJanela(`Outra bandeira · ${g.forma}`,
+    abrirJanela(`Outra bandeira · ${g.nome}`,
       `${campo("Bandeira", "bandeira", "", 'autocomplete="off" required')}${campo("Taxa (%)", "taxa", "", 'inputmode="decimal" required')}`,
       async form => {
         const d = dados(form), bandeira = d.bandeira.toUpperCase();
         if (!bandeira) throw new Error("escreva o nome da bandeira");
         if (g.linhas.some(l => l.bandeira === bandeira)) throw new Error("essa bandeira já está na lista");
-        await Dados.salvarTaxa(undefined, { forma: g.forma, bandeira, taxa: lerTaxa(d.taxa) });
+        await Dados.salvarTaxa(undefined, { forma: g.forma, bandeira, taxa: lerTaxa(d.taxa), ...g.extra });
       });
   };
   for (const b of main.querySelectorAll("[data-remover]")) b.onclick = () => {
@@ -1209,8 +1296,9 @@ function telaCaixa(main) {
   const pessoal = filtro.natureza === "PF";
   const corridas = pessoal ? [] : vendas.filter(v => v.frete_por)
     .map(v => ({ descricao: `Entrega ${v.entrega_tipo} · ${v.cliente_nome}`, categoria: "Entregas", pago_em: v.data, valor: Number(v.frete) }));
-  const taxas = pessoal ? [] : vendas.filter(v => Number(v.taxa_valor) > 0)
-    .map(v => ({ descricao: `Taxa da maquininha · ${v.cliente_nome}`, categoria: "Taxas da maquininha", pago_em: v.data, valor: Number(v.taxa_valor) }));
+  const cobradas = taxasCobradas(vendas).filter(t => t.data.startsWith(`${ano}-`));
+  const taxas = pessoal ? [] : cobradas
+    .map(t => ({ descricao: `Taxa da maquininha · ${t.nome}`, categoria: "Taxas da maquininha", pago_em: t.data, valor: t.taxa }));
   const pagas = [...db.contas.filter(c => daNatureza(c) && c.pago_em?.startsWith(`${ano}-`)), ...corridas, ...taxas];
   // No caixa entra o que o cliente pagou; a corrida sai, seja quem for que pagou.
   // Entra o valor cheio e a taxa da maquininha aparece como saída. No "Pessoal", que não lista
@@ -1240,7 +1328,7 @@ function telaCaixa(main) {
     </div>
     <div class="grade">
       <div><div class="cartao" style="margin-bottom:12px"><h2>Para onde foi em ${MESES[i]}</h2>${ranking(pagas.filter(c => c.pago_em.startsWith(mm)), c => c.categoria, c => c.valor, 20)}</div>
-        ${cartaoTaxas(vendas, mm, `em ${MESES[i]}`)}</div>
+        ${cartaoTaxas(cobradas, mm, `em ${MESES[i]}`)}</div>
       <div class="cartao coluna"><h2>Extrato de ${MESES[i]}</h2><div class="extrato" tabindex="0"><table>${extrato.map(x => `<tr><td>${dataBR(x.data).slice(0, 5)}</td><td>${esc(x.nome)}</td><td class="n">${x.valor < 0 ? "− " : "+ "}${reais(Math.abs(x.valor))}</td></tr>`).join("") || "<tr><td>Sem movimento.</td></tr>"}</table></div></div>
     </div>
 
@@ -1262,7 +1350,7 @@ function telaCaixa(main) {
     </div>
     <div class="grade">
       <div class="cartao"><h2>Para onde foi em ${ano}</h2>${ranking(pagas, c => c.categoria, c => c.valor, 20)}</div>
-      ${cartaoTaxas(vendas, `${ano}-`, `em ${ano}`)}
+      ${cartaoTaxas(cobradas, `${ano}-`, `em ${ano}`)}
     </div>`;
 
   for (const s of main.querySelectorAll(".topo select"))

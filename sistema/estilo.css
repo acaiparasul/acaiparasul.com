@@ -231,3 +231,6 @@ h2.do-ano { margin: 24px 0 12px; border-top: 2px solid var(--cinza); padding-top
 header #olho { display: grid; place-items: center; flex: none; width: 38px; height: 38px; padding: 0; background: none; border: 0; color: #fff; }
 /* No celular o menu fica embaixo: o olhinho encosta à direita no topo. */
 @media (max-width: 760px) { header #olho { margin-left: auto; } }
+/* Escolha da maquininha na venda. */
+.qual-maquininha[hidden], .qual-maquininha [hidden] { display: none; }
+.ajustes > .cartao + .cartao { margin-top: 12px; }

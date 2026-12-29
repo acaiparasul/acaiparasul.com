@@ -35,7 +35,8 @@
       const insumos = await tudo("insumos", "*", "nome", "nome").catch(() => null);
       const lotes = await tudo("lotes", "*", "fabricado_em").catch(() => null);
       const estoque = await tudo("estoque_mov", "*", "data").catch(() => null);
-      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas, metas, prospectos, insumos, lotes, estoque };
+      const extrato = await tudo("extrato_maquininha", "*", "data").catch(() => null);
+      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas, metas, prospectos, insumos, lotes, estoque, extrato };
     },
     async salvarVenda(v) { ok(await sb.rpc("salvar_venda", { v })); },
     async cancelarVenda(id) { ok(await sb.from("vendas").update({ cancelada: true }).eq("id", id)); },
@@ -61,6 +62,9 @@
     },
     async excluirLote(id) { ok(await sb.from("lotes").delete().eq("id", id)); },
     async salvarEstoque(lista) { ok(await sb.from("estoque_mov").insert(lista)); },
+    async incluirExtrato(lista) {
+      ok(await sb.from("extrato_maquininha").upsert(lista, { onConflict: "chave", ignoreDuplicates: true }));
+    },
     async salvarTaxa(id, campos) {
       ok(id ? await sb.from("taxas_pagamento").update(campos).eq("id", id) : await sb.from("taxas_pagamento").insert(campos));
     },
@@ -80,7 +84,7 @@
     },
     async importar(arquivo, progresso) {
       ok(await sb.from("produtos").upsert(arquivo.produtos, { onConflict: "nome,tipo,tamanho", ignoreDuplicates: true }));
-      ok(await sb.from("taxas_pagamento").upsert(arquivo.taxas, { onConflict: "forma,bandeira", ignoreDuplicates: true }));
+      ok(await sb.from("taxas_pagamento").upsert(arquivo.taxas, { onConflict: "forma,bandeira,maquininha", ignoreDuplicates: true }));
       for (let i = 0; i < arquivo.vendas.length; i += 200) {
         ok(await sb.rpc("importar_vendas", { lote: arquivo.vendas.slice(i, i + 200) }));
         progresso(Math.min(i + 200, arquivo.vendas.length), arquivo.vendas.length);
@@ -95,7 +99,7 @@
     if (!c) clientes.push(c = { id: clientes.length + 1, nome: v.cliente, contato: null, codigo: v.codigo || proximoCodigo(clientes) });
     return {
       id, data: v.data, cliente_id: c.id, cliente_nome: v.cliente, forma_pagamento: v.forma,
-      bandeira: v.bandeira, frete: v.frete, entrega_tipo: v.entrega_tipo || null, frete_por: v.frete_por || null, taxa_valor: v.taxa_valor, cancelada: false, observacao: v.observacao || null,
+      bandeira: v.bandeira, maquininha: v.maquininha || null, frete: v.frete, entrega_tipo: v.entrega_tipo || null, frete_por: v.frete_por || null, taxa_valor: v.taxa_valor, cancelada: false, observacao: v.observacao || null,
       itens: v.itens.map(i => ({ produto_nome: i.produto, tipo: i.tipo, tamanho: i.tamanho,
         quantidade: i.quantidade, valor_unitario: i.unitario, valor_total: i.total })),
     };
@@ -123,7 +127,13 @@
       const gestao = g.ok ? await g.json() : { custos: [], prospectos: [] };
       const fc = await fetch("../planilha/fichas.json");
       const fichas = fc.ok ? await fc.json() : { insumos: [], novos: [], fichas: [] };
+      // Na demonstração os extratos começam vazios: dá para enviar os arquivos em Ajustes.
+      const taxasInfinite = [["Cartão de Débito", "InfinitePay", { VISA: .0137, MASTERCARD: .0137, ELO: .0258 }],
+        ["Cartão de Crédito", "InfinitePay", { VISA: .0315, MASTERCARD: .0315, ELO: .0491 }],
+        ["Cartão de Crédito", "Link", { VISA: .0419, MASTERCARD: .0419 }]]
+        .flatMap(([forma, maquininha, b]) => Object.entries(b).map(([bandeira, taxa]) => ({ forma, maquininha, bandeira, taxa })));
       memoria = {
+        extrato: [],
         insumos: fichas.insumos,
         contas,
         metas: [],
@@ -132,7 +142,7 @@
         clientes,
         vendas: a.vendas.map((v, i) => nova(v, i + 1, clientes)),
         produtos: a.produtos.map((p, i) => ({ id: i + 1, ativo: true, custo: gestao.custos.find(c => c.nome === p.nome && c.tamanho === p.tamanho)?.custo ?? null, ...p })),
-        taxas: a.taxas.map((t, i) => ({ id: i + 1, ...t })),
+        taxas: [...a.taxas, ...taxasInfinite].map((t, i) => ({ id: i + 1, ...t })),
       };
       for (const n of fichas.novos) memoria.produtos.push({ id: memoria.produtos.length + 1, ativo: true, custo: null, ...n });
       for (const x of fichas.fichas)
@@ -167,6 +177,7 @@
     },
     async excluirLote(id) { memoria.lotes = memoria.lotes.filter(x => x.id !== id); },
     async salvarEstoque(lista) { for (const m of lista) memoria.estoque.push({ ...m, criado_em: new Date().toISOString(), id: memoria.estoque.length + 1 }); },
+    async incluirExtrato(lista) { for (const p of lista) memoria.extrato.push({ ...p, id: memoria.extrato.length + 1 }); },
     async salvarTaxa(id, campos) {
       if (id) Object.assign(memoria.taxas.find(x => x.id === id), campos);
       else memoria.taxas.push({ ...campos, id: Math.max(0, ...memoria.taxas.map(x => x.id)) + 1 });
