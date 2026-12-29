@@ -185,8 +185,18 @@ td.filho{padding-left:24px}
 }
 .entrega, .passo-por, .passo-tipo { display: flex; flex-direction: column; gap: 6px; }
 .passo-por[hidden], .passo-tipo[hidden] { display: none; }
-.ajustes { max-width: 640px; }
-.ajustes button:not(.leve) { margin-top: 10px; }
+.ajustes { max-width: 560px; }
+.ajustes details { border-bottom: 1px solid var(--cinza); }
+.ajustes summary { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 14px 2px; font-weight: 600; list-style: none; }
+.ajustes summary::-webkit-details-marker { display: none; }
+.ajustes summary::before { content: "▸"; color: var(--vinho); }
+.ajustes details[open] summary::before { content: "▾"; }
+.ajustes summary em { margin-left: auto; font-style: normal; font-weight: 400; font-size: 14px; color: var(--apagado, #7A6070); }
+.ajustes details form { padding: 0 0 14px 20px; }
+.ajustes .linha-taxa { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px; }
+.ajustes .linha-taxa input { width: 90px; text-align: right; }
+.ajustes .acoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ajustes #nova-forma { margin-top: 14px; }
 tr.fecho td { font-weight: 600; }
 .cartao.coluna { display: flex; flex-direction: column; }
 /* O extrato ocupa a altura que sobra ao lado da coluna da esquerda, sem esticar a tela. */

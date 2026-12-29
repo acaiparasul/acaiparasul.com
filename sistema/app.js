@@ -401,7 +401,7 @@ function formVenda(origem) {
   const nomes = [...porNome.keys()].sort((a, b) => vendeu(b) - vendeu(a) || a.localeCompare(b));
   const acharNome = texto => acharIgual(nomes, texto);
   const formas = todasFormas();
-  const bandeiras = [...new Set(db.taxas.filter(t => t.forma.startsWith("Cartão")).map(t => t.bandeira).filter(Boolean))];
+  const bandeiras = [...new Set([...BANDEIRAS, ...db.taxas.map(t => t.bandeira).filter(Boolean)])];
   const opcoes = (lista, atual) => lista.map(x => `<option ${x === atual ? "selected" : ""}>${esc(x)}</option>`).join("");
 
   const corpo = `
@@ -518,8 +518,11 @@ function formVenda(origem) {
       const base = totalProdutos(origem) + (origem.frete_por === "cliente" ? Number(origem.frete) : 0);
       return base ? Number(origem.taxa_valor || 0) / base : 0;
     }
-    const t = db.taxas.find(x => x.forma === forma && x.bandeira === bandeira)
-      || db.taxas.find(x => x.forma === forma && !x.bandeira) || db.taxas.find(x => x.forma === forma);
+    const daForma = db.taxas.filter(x => x.forma === forma);
+    const geral = daForma.find(x => !x.bandeira);
+    // Sem bandeira escolhida, o cartão usa a da Visa; bandeira escolhida sem taxa não pega a de outra.
+    const t = bandeira ? daForma.find(x => x.bandeira === bandeira) || geral
+      : geral || daForma.find(x => x.bandeira === "VISA") || daForma[0];
     return t ? Number(t.taxa) : 0;
   };
   const lerItens = () => [...itens.children].map(l => {
@@ -1073,43 +1076,90 @@ function cartaoTaxas(vendas, periodo, rotulo, doAno) {
     ${doAno ? "" : `<p class="sub"><a href="#ajustes">Mudar as taxas em Ajustes</a></p>`}</div>`;
 }
 
-function telaAjustes(main) {
-  const porcento = t => Number(t) > 0 ? `${(Number(t) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%` : "Sem taxa";
-  const linhas = todasFormas().flatMap(forma => {
-    const taxas = db.taxas.filter(t => t.forma === forma).sort((a, b) => a.bandeira.localeCompare(b.bandeira));
-    return taxas.length ? taxas : [{ forma, bandeira: "", taxa: 0 }];
-  });
-  main.innerHTML = `<div class="topo"><h1>Ajustes</h1></div>
-    <div class="cartao ajustes"><h2>Formas de pagamento e taxas</h2>
-      <p class="sub">O que mudar aqui vale para as próximas vendas. As já lançadas não mudam.</p>
-      <table><tr><th>Forma de pagamento</th><th class="n">Taxa</th><th></th></tr>
-      ${linhas.map((t, k) => `<tr><td>${esc(t.forma)}${t.bandeira ? `<br><small>${esc(t.bandeira)}</small>` : ""}</td><td class="n">${porcento(t.taxa)}</td>
-        <td class="n"><button class="leve" data-editar="${k}">Editar</button>${t.id ? `<button class="leve" data-excluir="${k}">Excluir</button>` : ""}</td></tr>`).join("")}</table>
-      <button type="button" id="nova-forma">+ Forma ou taxa</button></div>`;
-  main.querySelector("#nova-forma").onclick = () => formTaxa();
-  for (const b of main.querySelectorAll("[data-editar]")) b.onclick = () => formTaxa(linhas[b.dataset.editar]);
-  for (const b of main.querySelectorAll("[data-excluir]")) b.onclick = () => {
-    const t = linhas[b.dataset.excluir];
-    confirmar("Excluir taxa", `Excluir ${t.forma}${t.bandeira ? ` ${t.bandeira}` : ""}? As vendas já lançadas não mudam.`, "Excluir", () => Dados.excluirTaxa(t.id));
-  };
+const BANDEIRAS = ["VISA", "MASTERCARD", "ELO", "HIPER", "HIPERCARD", "AMERICANEXPRESS"];
+const porExtenso = taxa => (Math.round(taxa * 100000) / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 3 });
+function lerTaxa(texto) {
+  const valor = Number(texto.replace("%", "").trim().replace(",", "."));
+  if (!(valor >= 0 && valor < 30)) throw new Error("escreva a taxa em porcentagem, por exemplo 3,15");
+  return Math.round(valor * 1000) / 100000;
 }
 
-function formTaxa(t) {
-  const bandeiras = [...new Set(["VISA", "MASTERCARD", "ELO", "HIPERCARD", "AMERICANEXPRESS", ...db.taxas.map(x => x.bandeira).filter(Boolean)])];
-  abrirJanela(t ? "Editar taxa" : "Nova forma ou taxa", `
-    <label>Forma de pagamento<input name="forma" list="formas" autocomplete="off" required value="${esc(t?.forma || "")}" ${t ? "readonly" : ""}></label>
-    <datalist id="formas">${todasFormas().map(f => `<option value="${esc(f)}">`).join("")}</datalist>
-    ${campo("Bandeira (vazio = todas)", "bandeira", t?.bandeira || "", 'list="bandeiras" autocomplete="off"')}
-    <datalist id="bandeiras">${bandeiras.map(b => `<option value="${esc(b)}">`).join("")}</datalist>
-    ${campo("Taxa (%)", "taxa", t ? String(Math.round(t.taxa * 100000) / 1000).replace(".", ",") : "", 'inputmode="decimal" placeholder="0 = sem taxa"')}`,
+// Cada forma de pagamento abre para mostrar os campos de taxa (nos cartões, um por bandeira).
+function telaAjustes(main) {
+  const abertas = filtro.ajustesAbertos ||= new Set();
+  const formas = todasFormas();
+  const grupos = formas.map(forma => {
+    const taxas = db.taxas.filter(t => t.forma === forma);
+    const cartao = forma.startsWith("Cartão");
+    const bandeiras = cartao || taxas.some(t => t.bandeira)
+      ? [...new Set([...(cartao ? BANDEIRAS : []), ...taxas.map(t => t.bandeira).filter(Boolean), ""])] : [""];
+    const linhas = bandeiras.map(bandeira => ({ bandeira, t: taxas.find(t => t.bandeira === bandeira) }));
+    const valores = [...new Set(taxas.filter(t => Number(t.taxa) > 0).map(t => Number(t.taxa)))].sort((a, b) => a - b);
+    const resumo = !valores.length ? "Sem taxa" : valores.length === 1 ? `${porExtenso(valores[0])}%` : `${porExtenso(valores[0])}% a ${porExtenso(valores.at(-1))}%`;
+    return { forma, linhas, resumo, criada: !FORMAS_FIXAS.includes(forma) };
+  });
+  main.innerHTML = `<div class="topo"><h1>Ajustes</h1></div>
+    <div class="ajustes"><div class="cartao"><h2>Formas de pagamento</h2>
+      <p class="sub">Toque em uma forma para ver e mudar a taxa. Vale para as próximas vendas; as já lançadas não mudam.</p>
+      ${grupos.map((g, k) => `<details data-k="${k}" ${abertas.has(g.forma) ? "open" : ""}><summary><span>${esc(g.forma)}</span><em>${g.resumo}</em></summary>
+        <form data-k="${k}">
+          ${g.linhas.map((l, n) => `<label class="linha-taxa"><span>${esc(l.bandeira || (g.linhas.length > 1 ? "Outras bandeiras" : "Taxa"))}</span>
+            <span><input name="t${n}" inputmode="decimal" autocomplete="off" placeholder="0" value="${l.t && Number(l.t.taxa) > 0 ? porExtenso(l.t.taxa) : ""}"> %</span></label>`).join("")}
+          <p role="alert" class="atraso"></p>
+          <div class="acoes"><button class="principal">Salvar</button>
+            ${g.forma.startsWith("Cartão") ? `<button type="button" class="leve" data-bandeira="${k}">+ Outra bandeira</button>` : ""}
+            ${g.criada ? `<button type="button" class="leve" data-remover="${k}">Excluir esta forma</button>` : ""}</div>
+        </form></details>`).join("")}
+      <button type="button" id="nova-forma">+ Nova forma de pagamento</button></div></div>`;
+
+  for (const d of main.querySelectorAll("details[data-k]")) d.ontoggle = () => {
+    const { forma } = grupos[d.dataset.k];
+    d.open ? abertas.add(forma) : abertas.delete(forma);
+  };
+  for (const form of main.querySelectorAll("form[data-k]")) form.onsubmit = async e => {
+    e.preventDefault();
+    const g = grupos[form.dataset.k], botao = form.querySelector(".principal"), alerta = form.querySelector("[role=alert]");
+    botao.disabled = true; alerta.textContent = "";
+    try {
+      // Confere todos os campos antes de gravar o primeiro.
+      const lidos = g.linhas.map((l, n) => { const texto = form[`t${n}`].value.trim(); return { ...l, taxa: texto ? lerTaxa(texto) : null }; });
+      for (const l of lidos) {
+        if (l.t && l.taxa === null) {
+          if (g.criada && !l.bandeira) await Dados.salvarTaxa(l.t.id, { forma: g.forma, bandeira: "", taxa: 0 });
+          else await Dados.excluirTaxa(l.t.id);
+        } else if (l.taxa !== null && (!l.t || Number(l.t.taxa) !== l.taxa)) {
+          await Dados.salvarTaxa(l.t?.id, { forma: g.forma, bandeira: l.bandeira, taxa: l.taxa });
+        }
+      }
+      db = await Dados.carregar(); desenhar(); avisar("Taxas salvas.");
+    } catch (erro) { botao.disabled = false; alerta.textContent = `Não salvou: ${erro.message}`; }
+  };
+  main.querySelector("#nova-forma").onclick = () => abrirJanela("Nova forma de pagamento",
+    `${campo("Nome", "forma", "", 'autocomplete="off" required')}${campo("Taxa (%)", "taxa", "", 'inputmode="decimal" placeholder="0 = sem taxa"')}`,
     async form => {
-      const d = dados(form), bandeira = d.bandeira.trim().toUpperCase(), valor = numero(d.taxa.replace("%", "") || "0");
-      const forma = todasFormas().find(f => f.toLowerCase() === d.forma.trim().toLowerCase()) || d.forma.trim();
-      if (!forma) throw new Error("escreva o nome da forma de pagamento");
-      if (!(valor >= 0 && valor < 30)) throw new Error("escreva a taxa em porcentagem, por exemplo 3,15");
-      if (db.taxas.some(x => x.id !== t?.id && x.forma === forma && x.bandeira === bandeira)) throw new Error("essa forma e bandeira já existem: toque em Editar nela");
-      await Dados.salvarTaxa(t?.id, { forma, bandeira, taxa: Math.round(valor * 1000) / 100000 });
+      const d = dados(form);
+      if (!d.forma) throw new Error("escreva o nome da forma de pagamento");
+      if (formas.some(f => f.toLowerCase() === d.forma.toLowerCase())) throw new Error("essa forma de pagamento já existe");
+      await Dados.salvarTaxa(undefined, { forma: d.forma, bandeira: "", taxa: lerTaxa(d.taxa) });
+      return () => abertas.add(d.forma);
     });
+  for (const b of main.querySelectorAll("[data-bandeira]")) b.onclick = () => {
+    const g = grupos[b.dataset.bandeira];
+    abrirJanela(`Outra bandeira · ${g.forma}`,
+      `${campo("Bandeira", "bandeira", "", 'autocomplete="off" required')}${campo("Taxa (%)", "taxa", "", 'inputmode="decimal" required')}`,
+      async form => {
+        const d = dados(form), bandeira = d.bandeira.toUpperCase();
+        if (!bandeira) throw new Error("escreva o nome da bandeira");
+        if (g.linhas.some(l => l.bandeira === bandeira)) throw new Error("essa bandeira já está na lista");
+        await Dados.salvarTaxa(undefined, { forma: g.forma, bandeira, taxa: lerTaxa(d.taxa) });
+      });
+  };
+  for (const b of main.querySelectorAll("[data-remover]")) b.onclick = () => {
+    const g = grupos[b.dataset.remover];
+    confirmar("Excluir forma de pagamento", `Excluir ${g.forma}? As vendas já lançadas não mudam.`, "Excluir", async () => {
+      for (const l of g.linhas) if (l.t) await Dados.excluirTaxa(l.t.id);
+    });
+  };
 }
 
 function telaCaixa(main) {
