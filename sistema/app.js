@@ -90,9 +90,9 @@ const totalProdutos = v => soma(v.itens, i => i.valor_total);
 const ajusteEntrega = (por, valor) => por === "cliente" ? Number(valor || 0) : por === "empresa" ? -Number(valor || 0) : 0;
 const totalVenda = v => totalProdutos(v) + ajusteEntrega(v.frete_por, v.frete);
 const TIPOS_ENTREGA = ["99", "Uber", "Particular"];
-// Formas que passam na maquininha e podem ter taxa. O Pix comum não tem.
-const FORMAS_COM_TAXA = ["Cartão de Débito", "Cartão de Crédito", "Pix na maquininha"];
-const temTaxa = forma => FORMAS_COM_TAXA.includes(forma);
+// Formas que sempre aparecem na venda. Outras podem ser criadas em Ajustes.
+const FORMAS_FIXAS = ["Pix", "Pix na maquininha", "Dinheiro", "Cartão de Débito", "Cartão de Crédito", "Boleto", "Cortesia"];
+const todasFormas = () => [...new Set([...FORMAS_FIXAS, ...db.taxas.map(t => t.forma)])];
 const numero = s => Number(String(s).replace(",", ".")) || 0;
 const chaveProduto = p => [p.nome, p.tamanho, p.tipo].filter(Boolean).join(" · ");
 
@@ -152,7 +152,7 @@ function telaLogin(erro = "") {
   };
 }
 
-const PAGINAS = { painel: "Faturamento", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos", lotes: "Lotes" };
+const PAGINAS = { painel: "Faturamento", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos", lotes: "Lotes", ajustes: "Ajustes" };
 
 function desenhar() {
   aplicarFichas();
@@ -163,7 +163,7 @@ function desenhar() {
   const sair = app.querySelector("#sair");
   if (sair) sair.onclick = async () => { await Dados.sair(); db = null; telaLogin(); };
   const main = app.querySelector("main");
-  ({ painel, vendas: listaVendas, contas: listaContas, caixa: telaCaixa, metas: telaMetas, prospeccao: telaProspeccao, clientes: listaClientes, produtos: listaProdutos, lotes: telaLotes })[pagina](main);
+  ({ painel, vendas: listaVendas, contas: listaContas, caixa: telaCaixa, metas: telaMetas, prospeccao: telaProspeccao, clientes: listaClientes, produtos: listaProdutos, lotes: telaLotes, ajustes: telaAjustes })[pagina](main);
   if (Dados.demo) main.insertAdjacentHTML("afterbegin", `<p class="aviso">Modo demonstração: dados da planilha, neste computador. Nada é gravado.</p>`);
 }
 
@@ -400,7 +400,7 @@ function formVenda(origem) {
     porNome.set(p.nome, [...(porNome.get(p.nome) || []), p]);
   const nomes = [...porNome.keys()].sort((a, b) => vendeu(b) - vendeu(a) || a.localeCompare(b));
   const acharNome = texto => acharIgual(nomes, texto);
-  const formas = ["Pix", "Pix na maquininha", "Dinheiro", "Cartão de Débito", "Cartão de Crédito", "Boleto", "Cortesia"];
+  const formas = todasFormas();
   const bandeiras = [...new Set(db.taxas.filter(t => t.forma.startsWith("Cartão")).map(t => t.bandeira).filter(Boolean))];
   const opcoes = (lista, atual) => lista.map(x => `<option ${x === atual ? "selected" : ""}>${esc(x)}</option>`).join("");
 
@@ -518,7 +518,6 @@ function formVenda(origem) {
       const base = totalProdutos(origem) + (origem.frete_por === "cliente" ? Number(origem.frete) : 0);
       return base ? Number(origem.taxa_valor || 0) / base : 0;
     }
-    if (!temTaxa(forma)) return 0;
     const t = db.taxas.find(x => x.forma === forma && x.bandeira === bandeira)
       || db.taxas.find(x => x.forma === forma && !x.bandeira) || db.taxas.find(x => x.forma === forma);
     return t ? Number(t.taxa) : 0;
@@ -1071,37 +1070,45 @@ function cartaoTaxas(vendas, periodo, rotulo, doAno) {
       ${lista.map(([k, g]) => { const [forma, bandeira] = k.split("|"); return `<tr><td>${esc(forma)}${bandeira ? `<br><small>${esc(bandeira)}</small>` : ""}</td><td class="n">${reais(g.vendido)}</td><td class="n">${reais(g.taxa)}</td></tr>`; }).join("")
         || `<tr><td colspan="3">Nenhuma taxa neste período.</td></tr>`}
       ${lista.length ? `<tr class="fecho"><td>Total</td><td class="n">${reais(soma(lista, x => x[1].vendido))}</td><td class="n">${reais(soma(lista, x => x[1].taxa))}</td></tr>` : ""}</table>
-    ${doAno ? "" : `<details id="config-taxas" ${filtro.taxasAbertas ? "open" : ""}><summary>Configurar as taxas</summary>
-      <p class="sub">Mudar aqui vale para as próximas vendas. As já lançadas não mudam.</p>
-      <table>${[...db.taxas].sort((a, b) => a.forma.localeCompare(b.forma) || a.bandeira.localeCompare(b.bandeira)).map(t => `<tr><td>${esc(t.forma)}<br><small>${esc(t.bandeira || "Todas as bandeiras")}</small></td>
-        <td class="n">${porcento(t.taxa)}</td><td class="n"><button class="leve" data-taxa="${t.id}">Editar</button><button class="leve" data-sem-taxa="${t.id}">Excluir</button></td></tr>`).join("") || "<tr><td>Nenhuma taxa cadastrada.</td></tr>"}</table>
-      <button type="button" id="nova-taxa">+ Taxa</button></details>`}</div>`;
+    ${doAno ? "" : `<p class="sub"><a href="#ajustes">Mudar as taxas em Ajustes</a></p>`}</div>`;
 }
 
-function ligarTaxas(main) {
-  const area = main.querySelector("#config-taxas");
-  area.ontoggle = () => { filtro.taxasAbertas = area.open; };
-  const achar = id => db.taxas.find(t => t.id === Number(id));
-  area.querySelector("#nova-taxa").onclick = () => formTaxa();
-  for (const b of area.querySelectorAll("[data-taxa]")) b.onclick = () => formTaxa(achar(b.dataset.taxa));
-  for (const b of area.querySelectorAll("[data-sem-taxa]")) b.onclick = () => {
-    const t = achar(b.dataset.semTaxa);
-    confirmar("Excluir taxa", `Excluir a taxa de ${t.forma}${t.bandeira ? ` ${t.bandeira}` : ""}? As vendas já lançadas não mudam.`, "Excluir", () => Dados.excluirTaxa(t.id));
+function telaAjustes(main) {
+  const porcento = t => Number(t) > 0 ? `${(Number(t) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%` : "Sem taxa";
+  const linhas = todasFormas().flatMap(forma => {
+    const taxas = db.taxas.filter(t => t.forma === forma).sort((a, b) => a.bandeira.localeCompare(b.bandeira));
+    return taxas.length ? taxas : [{ forma, bandeira: "", taxa: 0 }];
+  });
+  main.innerHTML = `<div class="topo"><h1>Ajustes</h1></div>
+    <div class="cartao ajustes"><h2>Formas de pagamento e taxas</h2>
+      <p class="sub">O que mudar aqui vale para as próximas vendas. As já lançadas não mudam.</p>
+      <table><tr><th>Forma de pagamento</th><th class="n">Taxa</th><th></th></tr>
+      ${linhas.map((t, k) => `<tr><td>${esc(t.forma)}${t.bandeira ? `<br><small>${esc(t.bandeira)}</small>` : ""}</td><td class="n">${porcento(t.taxa)}</td>
+        <td class="n"><button class="leve" data-editar="${k}">Editar</button>${t.id ? `<button class="leve" data-excluir="${k}">Excluir</button>` : ""}</td></tr>`).join("")}</table>
+      <button type="button" id="nova-forma">+ Forma ou taxa</button></div>`;
+  main.querySelector("#nova-forma").onclick = () => formTaxa();
+  for (const b of main.querySelectorAll("[data-editar]")) b.onclick = () => formTaxa(linhas[b.dataset.editar]);
+  for (const b of main.querySelectorAll("[data-excluir]")) b.onclick = () => {
+    const t = linhas[b.dataset.excluir];
+    confirmar("Excluir taxa", `Excluir ${t.forma}${t.bandeira ? ` ${t.bandeira}` : ""}? As vendas já lançadas não mudam.`, "Excluir", () => Dados.excluirTaxa(t.id));
   };
 }
 
 function formTaxa(t) {
   const bandeiras = [...new Set(["VISA", "MASTERCARD", "ELO", "HIPERCARD", "AMERICANEXPRESS", ...db.taxas.map(x => x.bandeira).filter(Boolean)])];
-  abrirJanela(t ? "Editar taxa" : "Nova taxa", `
-    <label>Operação<select name="forma">${FORMAS_COM_TAXA.map(f => `<option ${f === t?.forma ? "selected" : ""}>${f}</option>`).join("")}</select></label>
+  abrirJanela(t ? "Editar taxa" : "Nova forma ou taxa", `
+    <label>Forma de pagamento<input name="forma" list="formas" autocomplete="off" required value="${esc(t?.forma || "")}" ${t ? "readonly" : ""}></label>
+    <datalist id="formas">${todasFormas().map(f => `<option value="${esc(f)}">`).join("")}</datalist>
     ${campo("Bandeira (vazio = todas)", "bandeira", t?.bandeira || "", 'list="bandeiras" autocomplete="off"')}
     <datalist id="bandeiras">${bandeiras.map(b => `<option value="${esc(b)}">`).join("")}</datalist>
-    ${campo("Taxa (%)", "taxa", t ? String(Math.round(t.taxa * 100000) / 1000).replace(".", ",") : "", 'inputmode="decimal" required')}`,
+    ${campo("Taxa (%)", "taxa", t ? String(Math.round(t.taxa * 100000) / 1000).replace(".", ",") : "", 'inputmode="decimal" placeholder="0 = sem taxa"')}`,
     async form => {
-      const d = dados(form), bandeira = d.bandeira.toUpperCase(), valor = numero(d.taxa.replace("%", ""));
-      if (!(valor >= 0 && valor < 30) || d.taxa === "") throw new Error("escreva a taxa em porcentagem, por exemplo 3,15");
-      if (db.taxas.some(x => x.id !== t?.id && x.forma === d.forma && x.bandeira === bandeira)) throw new Error("essa operação e bandeira já têm taxa: toque em Editar nela");
-      await Dados.salvarTaxa(t?.id, { forma: d.forma, bandeira, taxa: Math.round(valor * 1000) / 100000 });
+      const d = dados(form), bandeira = d.bandeira.trim().toUpperCase(), valor = numero(d.taxa.replace("%", "") || "0");
+      const forma = todasFormas().find(f => f.toLowerCase() === d.forma.trim().toLowerCase()) || d.forma.trim();
+      if (!forma) throw new Error("escreva o nome da forma de pagamento");
+      if (!(valor >= 0 && valor < 30)) throw new Error("escreva a taxa em porcentagem, por exemplo 3,15");
+      if (db.taxas.some(x => x.id !== t?.id && x.forma === forma && x.bandeira === bandeira)) throw new Error("essa forma e bandeira já existem: toque em Editar nela");
+      await Dados.salvarTaxa(t?.id, { forma, bandeira, taxa: Math.round(valor * 1000) / 100000 });
     });
 }
 
@@ -1144,7 +1151,7 @@ function telaCaixa(main) {
     <div class="grade">
       <div><div class="cartao" style="margin-bottom:12px"><h2>Para onde foi em ${MESES[i]}</h2>${ranking(pagas.filter(c => c.pago_em.startsWith(mm)), c => c.categoria, c => c.valor, 20)}</div>
         ${cartaoTaxas(vendas, mm, `em ${MESES[i]}`)}</div>
-      <div class="cartao"><h2>Extrato de ${MESES[i]}</h2><div class="extrato" tabindex="0"><table>${extrato.map(x => `<tr><td>${dataBR(x.data).slice(0, 5)}</td><td>${esc(x.nome)}</td><td class="n">${x.valor < 0 ? "− " : "+ "}${reais(Math.abs(x.valor))}</td></tr>`).join("") || "<tr><td>Sem movimento.</td></tr>"}</table></div></div>
+      <div class="cartao coluna"><h2>Extrato de ${MESES[i]}</h2><div class="extrato" tabindex="0"><table>${extrato.map(x => `<tr><td>${dataBR(x.data).slice(0, 5)}</td><td>${esc(x.nome)}</td><td class="n">${x.valor < 0 ? "− " : "+ "}${reais(Math.abs(x.valor))}</td></tr>`).join("") || "<tr><td>Sem movimento.</td></tr>"}</table></div></div>
     </div>
 
     <h2 class="do-ano">O ano de ${ano}</h2>
@@ -1168,7 +1175,6 @@ function telaCaixa(main) {
       ${cartaoTaxas(vendas, `${ano}-`, `em ${ano}`, true)}
     </div>`;
 
-  ligarTaxas(main);
   for (const s of main.querySelectorAll(".topo select"))
     s.onchange = () => { filtro[s.id] = s.id === "natureza" ? s.value : Number(s.value); desenhar(); };
   for (const m of main.querySelectorAll(".mes"))
