@@ -1056,7 +1056,7 @@ function listaContas(main) {
 }
 
 // Quanto ficou para a maquininha, por operação e bandeira. A taxa de cada venda é a gravada nela.
-function cartaoTaxas(vendas, periodo, rotulo, doAno) {
+function cartaoTaxas(vendas, periodo, rotulo) {
   const comTaxa = vendas.filter(v => Number(v.taxa_valor) > 0);
   const grupos = new Map();
   for (const v of comTaxa.filter(x => x.data.startsWith(periodo))) {
@@ -1072,8 +1072,7 @@ function cartaoTaxas(vendas, periodo, rotulo, doAno) {
     <table><tr><th>Operação</th><th class="n">Vendido</th><th class="n">Taxa</th></tr>
       ${lista.map(([k, g]) => { const [forma, bandeira] = k.split("|"); return `<tr><td>${esc(forma)}${bandeira ? `<br><small>${esc(bandeira)}</small>` : ""}</td><td class="n">${reais(g.vendido)}</td><td class="n">${reais(g.taxa)}</td></tr>`; }).join("")
         || `<tr><td colspan="3">Nenhuma taxa neste período.</td></tr>`}
-      ${lista.length ? `<tr class="fecho"><td>Total</td><td class="n">${reais(soma(lista, x => x[1].vendido))}</td><td class="n">${reais(soma(lista, x => x[1].taxa))}</td></tr>` : ""}</table>
-    ${doAno ? "" : `<p class="sub"><a href="#ajustes">Mudar as taxas em Ajustes</a></p>`}</div>`;
+      ${lista.length ? `<tr class="fecho"><td>Total</td><td class="n">${reais(soma(lista, x => x[1].vendido))}</td><td class="n">${reais(soma(lista, x => x[1].taxa))}</td></tr>` : ""}</table></div>`;
 }
 
 const BANDEIRAS = ["VISA", "MASTERCARD", "ELO", "HIPER", "HIPERCARD", "AMERICANEXPRESS"];
@@ -1222,7 +1221,7 @@ function telaCaixa(main) {
     </div>
     <div class="grade">
       <div class="cartao"><h2>Para onde foi em ${ano}</h2>${ranking(pagas, c => c.categoria, c => c.valor, 20)}</div>
-      ${cartaoTaxas(vendas, `${ano}-`, `em ${ano}`, true)}
+      ${cartaoTaxas(vendas, `${ano}-`, `em ${ano}`)}
     </div>`;
 
   for (const s of main.querySelectorAll(".topo select"))
