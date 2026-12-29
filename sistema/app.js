@@ -1208,13 +1208,11 @@ function telaAjustes(main) {
     const linhas = bandeiras.map(bandeira => ({ bandeira, t: taxas.find(t => t.bandeira === bandeira) }));
     const valores = [...new Set(taxas.filter(t => Number(t.taxa) > 0).map(t => Number(t.taxa)))].sort((a, b) => a - b);
     const resumo = !valores.length ? "Sem taxa" : valores.length === 1 ? `${porExtenso(valores[0])}%` : `${porExtenso(valores[0])}% a ${porExtenso(valores.at(-1))}%`;
-    return { forma, nome, cartao, linhas, resumo, criada: !FORMAS_FIXAS.includes(forma),
+    return { forma, nome, rotulo: nome === forma ? forma : MAQUININHAS[chave], cartao, linhas, resumo, criada: !FORMAS_FIXAS.includes(forma),
       extra: db.extrato ? { maquininha: chave } : {} };
   });
-  main.innerHTML = `<div class="topo"><h1>Ajustes</h1></div>
-    <div class="ajustes"><div class="cartao"><h2>Formas de pagamento</h2>
-      <p class="sub">Toque em uma forma para ver e mudar a taxa. Vale para as próximas vendas; as já lançadas não mudam.</p>
-      ${grupos.map((g, k) => `<details data-k="${k}" ${abertas.has(g.nome) ? "open" : ""}><summary><span>${esc(g.nome)}</span><em>${g.resumo}</em></summary>
+  // Cada quadro tem o seu formulário. Quem passa na maquininha abre primeiro a forma, depois a maquininha.
+  const quadro = (g, k) => `<details data-k="${k}" ${abertas.has(g.nome) ? "open" : ""}><summary><span>${esc(g.rotulo)}</span><em>${g.resumo}</em></summary>
         <form data-k="${k}">
           ${g.cartao ? `<p class="sub">Desmarque a bandeira que ele não usa: ela some da venda.</p>` : ""}
           ${g.linhas.map((l, n) => `<div class="linha-taxa">${g.cartao
@@ -1225,11 +1223,22 @@ function telaAjustes(main) {
           <div class="acoes"><button class="principal">Salvar</button>
             ${g.forma.startsWith("Cartão") ? `<button type="button" class="leve" data-bandeira="${k}">+ Outra bandeira</button>` : ""}
             ${g.criada ? `<button type="button" class="leve" data-remover="${k}">Excluir esta forma</button>` : ""}</div>
-        </form></details>`).join("")}
+        </form></details>`;
+  const secao = forma => {
+    const dela = grupos.map((g, k) => [g, k]).filter(([g]) => g.forma === forma);
+    if (dela.length === 1) return quadro(...dela[0]);
+    return `<details data-forma="${esc(forma)}" ${abertas.has(forma) ? "open" : ""}><summary><span>${esc(forma)}</span></summary>
+      <div class="maquininhas">${dela.map(x => quadro(...x)).join("")}</div></details>`;
+  };
+  main.innerHTML = `<div class="topo"><h1>Ajustes</h1></div>
+    <div class="ajustes"><div class="cartao"><h2>Formas de pagamento</h2>
+      <p class="sub">Toque em uma forma para ver e mudar a taxa. Vale para as próximas vendas; as já lançadas não mudam.</p>
+      ${formas.map(forma => secao(forma)).join("")}
       <button type="button" id="nova-forma">+ Nova forma de pagamento</button></div>
     ${db.extrato ? cartaoExtratos() : ""}</div>`;
   ligarExtratos(main);
 
+  for (const d of main.querySelectorAll("details[data-forma]")) d.ontoggle = () => d.open ? abertas.add(d.dataset.forma) : abertas.delete(d.dataset.forma);
   for (const d of main.querySelectorAll("details[data-k]")) d.ontoggle = () => {
     const { nome } = grupos[d.dataset.k];
     d.open ? abertas.add(nome) : abertas.delete(nome);

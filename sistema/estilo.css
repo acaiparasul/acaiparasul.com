@@ -192,7 +192,7 @@ td.filho{padding-left:24px}
 .ajustes summary { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 14px 2px; font-weight: 600; list-style: none; }
 .ajustes summary::-webkit-details-marker { display: none; }
 .ajustes summary::before { content: "▸"; color: var(--vinho); }
-.ajustes details[open] summary::before { content: "▾"; }
+.ajustes details[open] > summary::before { content: "▾"; }
 .ajustes summary em { margin-left: auto; font-style: normal; font-weight: 400; font-size: 14px; color: var(--apagado, #7A6070); }
 .ajustes details form { padding: 0 0 14px 20px; }
 .ajustes .linha-taxa { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px; }
@@ -234,3 +234,5 @@ header #olho { display: grid; place-items: center; flex: none; width: 38px; heig
 /* Escolha da maquininha na venda. */
 .qual-maquininha[hidden], .qual-maquininha [hidden] { display: none; }
 .ajustes > .cartao + .cartao { margin-top: 12px; }
+/* Maquininhas dentro da forma de pagamento. */
+.ajustes .maquininhas { padding-left: 18px; }
