@@ -236,3 +236,5 @@ header #olho { display: grid; place-items: center; flex: none; width: 38px; heig
 .ajustes > .cartao + .cartao { margin-top: 12px; }
 /* Maquininhas dentro da forma de pagamento. */
 .ajustes .maquininhas { padding-left: 18px; }
+/* Linha de cada maquininha no quadro de taxas do Caixa. */
+tr.maquina td { font-weight: 600; background: #F2EDE8; }

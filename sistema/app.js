@@ -1126,31 +1126,36 @@ function taxasCobradas(vendas) {
   const coberta = v => /^(Cartão|Pix)/.test(v.forma_pagamento || "")
     && v.data <= (v.maquininha ? ate[v.maquininha === "Stone" ? "Stone" : "InfinitePay"] || "" : ultimo);
   return [
-    ...(db.extrato || []).filter(p => Number(p.taxa) > 0).map(p => ({ data: p.data, nome: p.maquininha, operacao: p.operacao,
+    ...(db.extrato || []).filter(p => Number(p.taxa) > 0).map(p => ({ data: p.data, nome: p.maquininha, maquininha: p.maquininha, operacao: p.operacao,
       bandeira: p.bandeira, vendido: Number(p.valor), taxa: Number(p.taxa) })),
     ...vendas.filter(v => Number(v.taxa_valor) > 0 && !coberta(v)).map(v => ({ data: v.data, nome: v.cliente_nome,
+      maquininha: v.maquininha === "Link" ? "InfinitePay" : v.maquininha || "Não informada",
       operacao: v.forma_pagamento || "Não informado", bandeira: v.bandeira || "",
       vendido: totalProdutos(v) + (v.frete_por === "cliente" ? Number(v.frete) : 0), taxa: Number(v.taxa_valor) })),
   ];
 }
 
-// Quanto ficou para a maquininha, por operação e bandeira.
+// Quanto ficou para cada maquininha, por operação e bandeira.
 function cartaoTaxas(cobradas, periodo, rotulo) {
-  const grupos = new Map();
-  for (const x of cobradas.filter(t => t.data.startsWith(periodo))) {
-    const chave = `${x.operacao}|${x.bandeira || ""}`;
-    const g = grupos.get(chave) || { vendido: 0, taxa: 0 };
-    g.vendido += x.vendido;
-    g.taxa += x.taxa;
-    grupos.set(chave, g);
-  }
-  const lista = [...grupos].sort((a, b) => b[1].taxa - a[1].taxa);
-  const porcento = t => `${(Number(t) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`;
+  const doPeriodo = cobradas.filter(t => t.data.startsWith(periodo));
+  const total = l => `<td class="n">${reais(soma(l, x => x.vendido))}</td><td class="n">${reais(soma(l, x => x.taxa))}</td>`;
+  // Antes das maquininhas no banco, o quadro é um só.
+  const maquininhas = db.extrato
+    ? ["Stone", "InfinitePay", "Não informada"].map(m => [m, doPeriodo.filter(t => t.maquininha === m)]).filter(([, l]) => l.length)
+    : [["", doPeriodo]];
+  const linhas = lista => {
+    const grupos = new Map();
+    for (const x of lista) {
+      const chave = `${x.operacao}|${x.bandeira || ""}`;
+      grupos.set(chave, [...(grupos.get(chave) || []), x]);
+    }
+    return [...grupos].sort((a, b) => soma(b[1], x => x.taxa) - soma(a[1], x => x.taxa))
+      .map(([k, l]) => { const [operacao, bandeira] = k.split("|"); return `<tr><td>${esc(operacao)}${bandeira ? `<br><small>${esc(bandeira)}</small>` : ""}</td>${total(l)}</tr>`; }).join("");
+  };
   return `<div class="cartao rolagem"><h2>Taxas da maquininha ${rotulo}</h2>
     <table><tr><th>Operação</th><th class="n">Vendido</th><th class="n">Taxa</th></tr>
-      ${lista.map(([k, g]) => { const [forma, bandeira] = k.split("|"); return `<tr><td>${esc(forma)}${bandeira ? `<br><small>${esc(bandeira)}</small>` : ""}</td><td class="n">${reais(g.vendido)}</td><td class="n">${reais(g.taxa)}</td></tr>`; }).join("")
-        || `<tr><td colspan="3">Nenhuma taxa neste período.</td></tr>`}
-      ${lista.length ? `<tr class="fecho"><td>Total</td><td class="n">${reais(soma(lista, x => x[1].vendido))}</td><td class="n">${reais(soma(lista, x => x[1].taxa))}</td></tr>` : ""}</table></div>`;
+      ${maquininhas.map(([m, l]) => `${m ? `<tr class="maquina"><td>${esc(m)}</td>${total(l)}</tr>` : ""}${linhas(l)}`).join("")}
+      ${doPeriodo.length ? `<tr class="fecho"><td>Total</td>${total(doPeriodo)}</tr>` : `<tr><td colspan="3">Nenhuma taxa neste período.</td></tr>`}</table></div>`;
 }
 
 // Envio dos extratos, em Ajustes. Mandar o mesmo arquivo de novo não duplica nada.
