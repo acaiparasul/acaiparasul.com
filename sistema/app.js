@@ -161,7 +161,7 @@ function telaLogin(erro = "") {
   };
 }
 
-const PAGINAS = { painel: "Faturamento", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos", producao: "Produção", ajustes: "Ajustes" };
+const PAGINAS = { painel: "Faturamento", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos", producao: "Estoque", ajustes: "Ajustes" };
 
 function desenhar() {
   aplicarFichas();

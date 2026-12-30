@@ -140,11 +140,11 @@ function telaProspeccao(main) {
 // Produção: os lotes fabricados e o estoque, em duas sub-abas.
 function telaProducao(main) {
   // A sub-aba do estoque só aparece depois que a tabela dele existir no banco.
-  const aba = db.estoque && filtro.subProducao === "estoque" ? "estoque" : "lotes";
+  const aba = db.estoque && filtro.subProducao !== "lotes" ? "estoque" : "lotes";
   const validar = (db.lotes || []).filter(l => l.conferir).length;
-  main.innerHTML = `<div class="sub-abas" role="group" aria-label="Produção">
-      <button type="button" data-aba="lotes" aria-pressed="${aba === "lotes"}">Lotes fabricados${validar ? ` <span class="alerta-validar">⚠ ${validar}</span>` : ""}</button>
+  main.innerHTML = `<div class="sub-abas" role="group" aria-label="Estoque">
       ${db.estoque ? `<button type="button" data-aba="estoque" aria-pressed="${aba === "estoque"}">Estoque</button>` : ""}
+      <button type="button" data-aba="lotes" aria-pressed="${aba === "lotes"}">Lotes fabricados${validar ? ` <span class="alerta-validar">⚠ ${validar}</span>` : ""}</button>
     </div><div></div>`;
   for (const b of main.querySelectorAll("[data-aba]")) b.onclick = () => { filtro.subProducao = b.dataset.aba; desenhar(); };
   (aba === "estoque" ? telaEstoque : telaLotes)(main.lastElementChild);
