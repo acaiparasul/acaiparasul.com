@@ -99,7 +99,7 @@ const TIPOS_ENTREGA = ["99", "Uber", "Particular"];
 const FORMAS_FIXAS = ["Pix", "Pix na maquininha", "Dinheiro", "Cartão de Débito", "Cartão de Crédito", "Boleto", "Cortesia"];
 const todasFormas = () => [...new Set([...FORMAS_FIXAS, ...db.taxas.map(t => t.forma)])];
 // Formas que passam por uma maquininha. A chave é o que fica gravado junto da taxa: a Stone usa o vazio.
-const MAQUININHAS = { "": "Stone", InfinitePay: "InfinitePay", Link: "Link de pagamento" };
+const MAQUININHAS = { "": "Stone", InfinitePay: "InfinitePay", Link: "Link de pagamento Stone" };
 const naMaquininha = forma => forma.startsWith("Cartão") || forma === "Pix na maquininha";
 const chaveMaquininha = nome => nome === "InfinitePay" || nome === "Link" ? nome : "";
 const numero = s => Number(String(s).replace(",", ".")) || 0;
@@ -424,7 +424,8 @@ function formVenda(origem) {
   const taxasDa = forma => db.taxas.filter(t => t.forma === forma && (!naMaquininha(forma) || (t.maquininha || "") === chave()));
   // Bandeira ativa é a que tem taxa cadastrada para aquela forma. A venda antiga mantém a dela.
   const ativas = forma => {
-    const lista = taxasDa(forma).filter(t => t.bandeira).map(t => t.bandeira);
+    // Junta as bandeiras de todas as maquininhas: a bandeira é escolhida antes da maquininha.
+    const lista = [...new Set(db.taxas.filter(t => t.forma === forma && t.bandeira).map(t => t.bandeira))];
     if (origem?.bandeira && origem.forma_pagamento === forma && !lista.includes(origem.bandeira)) lista.push(origem.bandeira);
     return lista.sort((a, b) => (BANDEIRAS.indexOf(a) + 1 || 99) - (BANDEIRAS.indexOf(b) + 1 || 99));
   };
@@ -465,7 +466,7 @@ function formVenda(origem) {
       </div>
       <div class="qual-maquininha">
         <span class="rotulo">Qual maquininha?</span>
-        <div class="tamanhos escolha" role="group" aria-label="Qual maquininha">${Object.entries({ Stone: "Stone", InfinitePay: "InfinitePay", Link: "Link de pagamento" }).map(([k, n]) => `<button type="button" data-maquininha="${k}">${n}</button>`).join("")}</div>
+        <div class="tamanhos escolha" role="group" aria-label="Qual maquininha">${Object.entries({ Stone: "Stone", InfinitePay: "InfinitePay", Link: "Link de pagamento Stone" }).map(([k, n]) => `<button type="button" data-maquininha="${k}">${n}</button>`).join("")}</div>
       </div>
       <div class="total"><span id="taxa"></span><strong id="total" aria-live="polite"></strong></div>`;
 
@@ -483,8 +484,8 @@ function formVenda(origem) {
     const lista = lerItens();
     const frete = numero(form.frete.value);
     const semTrocar = origem && form.forma.value === origem.forma_pagamento;
-    if (comMaquininhas && naMaquininha(form.forma.value) && !maquininha && !semTrocar) throw new Error("marque qual maquininha");
     if (form.forma.value.startsWith("Cartão") && !form.bandeira.value && !semTrocar) throw new Error("escolha a bandeira do cartão");
+    if (comMaquininhas && naMaquininha(form.forma.value) && !maquininha && !semTrocar) throw new Error("marque qual maquininha");
     // Corrigindo venda antiga com frete sem tipo, dá para salvar sem mexer na entrega.
     const antiga = Boolean(origem) && !origem.frete_por && Number(origem.frete) > 0 && entrega.tem === null;
     const falta = antiga || entrega.tem === false ? "" : entrega.tem === null ? "marque se tem taxa de entrega"
@@ -576,23 +577,24 @@ function formVenda(origem) {
     const cartao = form.forma.value.startsWith("Cartão");
     form.bandeira.closest("label").hidden = !cartao;
     const passa = comMaquininhas && naMaquininha(form.forma.value);
-    main.querySelector(".qual-maquininha").hidden = !passa;
     // Link de pagamento só existe no crédito.
     const link = main.querySelector('[data-maquininha="Link"]');
     link.hidden = form.forma.value !== "Cartão de Crédito";
     if (link.hidden && maquininha === "Link") maquininha = "";
     for (const b of main.querySelectorAll("[data-maquininha]")) b.setAttribute("aria-pressed", b.dataset.maquininha === maquininha);
     const escolhida = form.bandeira.value, opcoesBandeira = cartao ? ativas(form.forma.value) : [];
-    if (form.bandeira.dataset.forma !== `${form.forma.value}|${chave()}`) {
-      form.bandeira.dataset.forma = `${form.forma.value}|${chave()}`;
+    if (form.bandeira.dataset.forma !== form.forma.value) {
+      form.bandeira.dataset.forma = form.forma.value;
       form.bandeira.innerHTML = `<option value="">Escolha</option>${opcoesBandeira.map(b => `<option>${esc(b)}</option>`).join("")}`;
       form.bandeira.value = origem && form.forma.value === origem.forma_pagamento ? origem.bandeira || "" : opcoesBandeira.includes(escolhida) ? escolhida : "";
     }
+    // No cartão, a maquininha só é perguntada depois da bandeira.
+    main.querySelector(".qual-maquininha").hidden = !passa || (cartao && !form.bandeira.value);
     const lista = lerItens();
     const total = soma(lista, i => i.total) + ajusteEntrega(entrega.por, valorEntrega());
     main.querySelector("#total").textContent = reais(total);
     const explica = valorEntrega() ? (entrega.por === "cliente" ? "Com a entrega" : "Descontada a entrega") : "Total da venda";
-    main.querySelector("#taxa").textContent = taxa() ? `${explica} · taxa do cartão: ${reais(cobrado(lista) * taxa())}` : explica;
+    main.querySelector("#taxa").textContent = taxa() ? `${explica} · ${naMaquininha(form.forma.value) ? "taxa da maquininha" : "taxa"}: ${reais(cobrado(lista) * taxa())}` : explica;
   };
   const marcarEntrega = () => {
     const tem = entrega.tem === null ? "" : entrega.tem ? "sim" : "nao";
@@ -889,6 +891,7 @@ function listaProdutos(main) {
     const grupos = new Map();
     for (const p of lista) grupos.set(p.nome, [...(grupos.get(p.nome) || []), p]);
     const linha = p => `<tr><td class="filho">${esc([p.tipo, p.tamanho].filter(Boolean).join(" ") || "Único")}${p.ativo ? "" : " <small>(inativo)</small>"}</td>
+      <td class="marcar-estoque"><label><input type="checkbox" data-estoque="${p.id}" ${p.controla_estoque ? "checked" : ""}> <span>Controlar estoque</span></label>${p.controla_estoque ? `<br><label><input type="checkbox" data-propria="${p.id}" ${p.producao_propria ? "checked" : ""}> <span>Fabricação nossa</span></label>` : ""}</td>
       <td class="n">${reais(Number(p.preco))}</td><td class="n">${p.custo == null ? "—" : reais(Number(p.custo))}</td>
       <td class="n">${p.custo == null || !Number(p.preco) ? "—" : `${Math.round((1 - p.custo / p.preco) * 100)}%`}</td>
       <td class="n"><button class="leve" data-custo="${p.id}">Custo</button><button class="leve" data-editar="${p.id}">Editar</button>
@@ -896,11 +899,11 @@ function listaProdutos(main) {
     const inativos = db.produtos.filter(p => !p.ativo).length;
     area.innerHTML = `<p><small>${grupos.size} produto(s). Toque no nome para ver os tamanhos.</small>
         ${inativos ? `<button class="leve" id="inativos">${filtro.inativos ? "Esconder" : "Mostrar"} desativados (${inativos})</button>` : ""}</p>
-      <table><tr><th>Produto</th><th class="n">Preço</th><th class="n">Custo</th><th class="n">Margem</th><th></th></tr>
+      <table><tr><th>Produto</th><th>Estoque</th><th class="n">Preço</th><th class="n">Custo</th><th class="n">Margem</th><th></th></tr>
       ${[...grupos].map(([nome, itens]) => {
         const aberto = Boolean(termo) || filtro.abertos.has(nome);
-        return `<tr><td colspan="5"><button class="grupo" data-grupo="${esc(nome)}" aria-expanded="${aberto}">${aberto ? "▾" : "▸"} <b>${esc(nome)}</b> <small>${itens.length} ${itens.length > 1 ? "tamanhos" : "tamanho"}</small></button><button type="button" class="lapis" data-renomear="${esc(nome)}" aria-label="Mudar o nome de ${esc(nome)}" title="Mudar o nome">${LAPIS}</button></td></tr>${aberto ? itens.map(linha).join("") : ""}`;
-      }).join("") || `<tr><td colspan="5">Nenhum produto.</td></tr>`}</table>`;
+        return `<tr><td colspan="6"><button class="grupo" data-grupo="${esc(nome)}" aria-expanded="${aberto}">${aberto ? "▾" : "▸"} <b>${esc(nome)}</b> <small>${itens.length} ${itens.length > 1 ? "tamanhos" : "tamanho"}${itens.some(p => p.controla_estoque) ? ` · ${itens.filter(p => p.controla_estoque).length} no estoque` : ""}</small></button><button type="button" class="lapis" data-renomear="${esc(nome)}" aria-label="Mudar o nome de ${esc(nome)}" title="Mudar o nome">${LAPIS}</button></td></tr>${aberto ? itens.map(linha).join("") : ""}`;
+      }).join("") || `<tr><td colspan="6">Nenhum produto.</td></tr>`}</table>`;
     for (const b of area.querySelectorAll("[data-grupo]"))
       b.onclick = () => {
         const nome = b.dataset.grupo;
@@ -908,6 +911,16 @@ function listaProdutos(main) {
         desenhar();
       };
     for (const b of area.querySelectorAll("[data-renomear]")) b.onclick = () => formNomeProduto(b.dataset.renomear);
+    for (const c of area.querySelectorAll("[data-estoque]")) c.onchange = async () => {
+      c.disabled = true;
+      try { await Dados.salvarFicha(Number(c.dataset.estoque), { controla_estoque: c.checked }); db = await Dados.carregar(); desenhar(); }
+      catch (erro) { c.checked = !c.checked; c.disabled = false; avisar(`Não salvou: ${erro.message}`); }
+    };
+    for (const c of area.querySelectorAll("[data-propria]")) c.onchange = async () => {
+      c.disabled = true;
+      try { await Dados.salvarFicha(Number(c.dataset.propria), { producao_propria: c.checked }); db = await Dados.carregar(); desenhar(); }
+      catch (erro) { c.checked = !c.checked; c.disabled = false; avisar(`Não salvou: ${erro.message}`); }
+    };
     const verInativos = area.querySelector("#inativos");
     if (verInativos) verInativos.onclick = () => { filtro.inativos = !filtro.inativos; desenhar(); };
     const achar = id => db.produtos.find(x => x.id === Number(id));
@@ -1140,12 +1153,12 @@ function taxasCobradas(vendas) {
   const ate = extratoAte();
   const ultimo = Object.values(ate).sort().at(-1) || "";
   const coberta = v => /^(Cartão|Pix)/.test(v.forma_pagamento || "")
-    && v.data <= (v.maquininha ? ate[v.maquininha === "Stone" ? "Stone" : "InfinitePay"] || "" : ultimo);
+    && v.data <= (v.maquininha ? ate[v.maquininha === "InfinitePay" ? "InfinitePay" : "Stone"] || "" : ultimo);
   return [
     ...(db.extrato || []).filter(p => Number(p.taxa) > 0).map(p => ({ data: p.data, nome: p.maquininha, maquininha: p.maquininha, operacao: p.operacao,
       bandeira: p.bandeira, vendido: Number(p.valor), taxa: Number(p.taxa) })),
     ...vendas.filter(v => Number(v.taxa_valor) > 0 && !coberta(v)).map(v => ({ data: v.data, nome: v.cliente_nome,
-      maquininha: v.maquininha === "Link" ? "InfinitePay" : v.maquininha || "Não informada",
+      maquininha: v.maquininha === "Link" ? "Stone" : v.maquininha || "Não informada",
       operacao: v.forma_pagamento || "Não informado", bandeira: v.bandeira || "",
       vendido: totalProdutos(v) + (v.frete_por === "cliente" ? Number(v.frete) : 0), taxa: Number(v.taxa_valor) })),
   ];

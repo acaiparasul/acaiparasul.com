@@ -204,9 +204,9 @@ const nomeDoLote = l => chaveProduto({ nome: l.produto_nome, tamanho: l.tamanho,
 
 // Uma produção do dia: todos os sabores de uma vez. O código e a validade saem sozinhos.
 function formNovaProducao() {
-  const jaFeitos = new Set(db.lotes.map(nomeDoLote));
-  const meu = p => p.producao_propria || jaFeitos.has(chaveProduto(p));
-  const produtos = db.produtos.filter(p => p.ativo).sort((a, b) => Number(meu(b)) - Number(meu(a)) || chaveProduto(a).localeCompare(chaveProduto(b)));
+  const produtos = db.produtos.filter(p => p.ativo && p.controla_estoque && p.producao_propria)
+    .sort((a, b) => chaveProduto(a).localeCompare(chaveProduto(b)));
+  if (!produtos.length) return avisar("Primeiro marque em Produtos: “Controlar estoque” e “Fabricação nossa”.");
   const form = abrirJanela("Nova produção", `
     <div class="duas">${campo("Data de fabricação", "fabricado_em", hoje(), 'type="date" required')}
       ${campo("Lote da polpa ou leite", "materia_prima", "", 'autocomplete="off"')}</div>

@@ -157,6 +157,7 @@
         const p = memoria.produtos.filter(x => x.ativo && x.nome === nome && x.tamanho === tamanho).sort((a, b) => vezes(b) - vezes(a))[0];
         if (!p) return;
         p.producao_propria = propria;
+        p.controla_estoque = true;
         memoria.estoque.push({ id: memoria.estoque.length + 1, produto_nome: p.nome, tipo: p.tipo || "", tamanho: p.tamanho || "", especie: "contagem", data: "2026-12-01", quantidade });
       };
       for (const [n, t, q] of [["Açaí Tradicional", "5L", 130], ["Açaí Tradicional", "300ml", 60], ["Açaí com Morango", "5L", 16], ["Açaí Tradicional", "1L", 25], ["Açaí Tradicional", "10L", 24], ["Casadinho", "4L", 7]]) exemploDe(n, t, q, true);

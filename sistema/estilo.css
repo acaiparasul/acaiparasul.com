@@ -253,3 +253,10 @@ tr.validar td { background: #fdf3d8; }
 .lapis { background: none; border: 0; padding: 2px 6px; margin-left: 4px; color: var(--apagado); vertical-align: middle; opacity: .6; }
 .lapis:hover, .lapis:focus-visible { opacity: 1; color: var(--vinho); }
 td button.grupo { display: inline-block; width: auto; vertical-align: middle; }
+.marcar-estoque label { display: inline-flex; align-items: center; gap: 6px; margin: 0; white-space: nowrap; }
+.marcar-estoque input { width: auto; margin: 0; }
+.marcar-estoque span { font-size: 12px; color: var(--apagado); }
+.linha-estoque { display: flex; align-items: center; gap: 4px; }
+.linha-estoque .termo { flex: 1; min-width: 0; }
+button.tirar { border: 0; background: none; color: var(--apagado); font-size: 20px; line-height: 1; padding: 6px 8px; }
+button.tirar:hover, button.tirar:focus-visible { color: var(--vinho); }

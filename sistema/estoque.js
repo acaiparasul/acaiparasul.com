@@ -19,7 +19,7 @@ function calcularEstoque() {
   const movimentos = new Map(), lotes = new Map();
   for (const m of db.estoque) juntar(movimentos, chaveEstoque(m.produto_nome, m.tamanho, m.tipo), m);
   for (const l of db.lotes || []) juntar(lotes, chaveEstoque(l.produto_nome, l.tamanho, l.tipo), l);
-  const produtos = db.produtos.filter(p => p.ativo);
+  const produtos = db.produtos.filter(p => p.ativo && p.controla_estoque);
 
   // Época do ano: quanto a produção própria vendeu, no ano passado, nos 30 dias seguintes em
   // comparação com os 30 anteriores a esta data.
@@ -62,7 +62,7 @@ function telaEstoque(main) {
     const achou = itens.filter(i => semAcento(i.nome).includes(termo));
     const proprios = achou.filter(i => i.p.producao_propria)
       .sort((a, b) => NIVEIS[a.situacao][1] - NIVEIS[b.situacao][1] || (a.dias ?? 1e9) - (b.dias ?? 1e9) || a.nome.localeCompare(b.nome));
-    const outros = achou.filter(i => !i.p.producao_propria && (i.saldo !== null || termo)).sort((a, b) => a.nome.localeCompare(b.nome));
+    const outros = achou.filter(i => !i.p.producao_propria).sort((a, b) => a.nome.localeCompare(b.nome));
     const conta = s => itens.filter(i => i.situacao === s).length;
     area.innerHTML = `<div class="grade kpis">
         <div class="cartao"><small>Produzir já</small><strong>${conta("vermelho")}</strong><em>produto(s) no vermelho</em></div>
@@ -70,23 +70,31 @@ function telaEstoque(main) {
         <div class="cartao"><small>Tranquilo</small><strong>${conta("verde")}</strong><em>produto(s) no verde</em></div></div>
       <div class="cartao" style="margin-bottom:12px"><h2>Produção própria</h2>
         <p class="sub">${epoca > 1.1 ? "Nesta época as vendas costumam subir: o alerta já considera isso." : epoca < 0.9 ? "Nesta época as vendas costumam cair: o alerta pede menos." : "O alerta considera as vendas recentes e a época do ano."}</p>
-        ${proprios.map(i => `<button type="button" class="termo ${i.situacao}" data-p="${i.p.id}">
+        ${proprios.map(i => `<div class="linha-estoque"><button type="button" class="termo ${i.situacao}" data-p="${i.p.id}">
           <span class="nome">${esc(i.nome)}</span><span class="selo">${NIVEIS[i.situacao][0]}</span>
           <span class="barra"><i style="width:${i.saldo === null ? 0 : i.dias === null ? 100 : Math.max(3, Math.min(100, i.dias / 30 * 100))}%"></i></span>
           <small>${i.saldo === null ? "conte o estoque para começar" : `${qtd(i.saldo)} em estoque · ${i.dias === null ? "sem vendas recentes" : i.saldo <= 0 ? "acabou" : i.dias > 90 ? "dura mais de 3 meses" : `dura uns ${Math.floor(i.dias)} dia(s)`}${i.produzir ? ` · <b>produzir ${qtd(i.produzir)}</b>` : ""}${i.saldo < 0 ? " · conte de novo" : ""}`}</small>
-        </button>`).join("") || `<p>${termo ? "Nada com esse nome." : "Toque em “O que eu produzo” para marcar os produtos."}</p>`}</div>
+        </button>${tirarX(i)}</div>`).join("") || `<p>${termo ? "Nada com esse nome." : itens.length ? "Em Produtos, marque “Fabricação nossa” no que vocês produzem." : "Comece em Produtos, marcando “Controlar estoque” no que ele quer acompanhar."}</p>`}</div>
       <div class="cartao rolagem"><h2>Revenda e outros</h2>
-        <table><tr><th>Produto</th><th class="n">Estoque</th></tr>
-        ${outros.map(i => `<tr><td><button type="button" class="leve" data-p="${i.p.id}">${esc(i.nome)}</button></td><td class="n">${i.saldo === null ? "sem contagem" : qtd(i.saldo)}</td></tr>`).join("") || `<tr><td colspan="2">Nenhum produto contado ainda.</td></tr>`}</table></div>`;
+        <table><tr><th>Produto</th><th class="n">Estoque</th><th></th></tr>
+        ${outros.map(i => `<tr><td><button type="button" class="leve" data-p="${i.p.id}">${esc(i.nome)}</button></td><td class="n">${i.saldo === null ? "sem contagem" : qtd(i.saldo)}</td><td class="n">${tirarX(i)}</td></tr>`).join("") || `<tr><td colspan="3">Nenhum produto de revenda marcado.</td></tr>`}</table></div>`;
+    // O X só tira do acompanhamento: desmarca "Controlar estoque" em Produtos.
+    for (const b of area.querySelectorAll("[data-tirar]")) b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await Dados.salvarFicha(Number(b.dataset.tirar), { controla_estoque: false });
+        db = await Dados.carregar(); desenhar(); avisar("Saiu do estoque. Para voltar, marque em Produtos.");
+      } catch (erro) { b.disabled = false; avisar(`Não salvou: ${erro.message}`); }
+    };
     for (const b of area.querySelectorAll("[data-p]")) b.onclick = () => formEstoqueProduto(itens.find(i => i.p.id === Number(b.dataset.p)));
-  }, `<button type="button" id="producao">O que eu produzo</button><button type="button" id="contagem">Contagem</button>
-      <button class="principal" id="entrada">+ Entrada</button>`, "Produto");
-  main.querySelector("#producao").onclick = formProducao;
+  }, `<button class="principal" id="contagem">+ Adicionar contagem</button>`, "Produto");
   main.querySelector("#contagem").onclick = formContagem;
-  main.querySelector("#entrada").onclick = () => formEntrada();
 }
 
-const produtosAtivos = () => db.produtos.filter(p => p.ativo).sort((a, b) => chaveProduto(a).localeCompare(chaveProduto(b)));
+// Só o que foi marcado em Produtos para controlar estoque.
+const tirarX = i => `<button type="button" class="tirar" data-tirar="${i.p.id}" aria-label="Tirar ${esc(i.nome)} do estoque" title="Tirar do estoque">×</button>`;
+
+const produtosAtivos = () => db.produtos.filter(p => p.ativo && p.controla_estoque).sort((a, b) => chaveProduto(a).localeCompare(chaveProduto(b)));
 const movimento = (p, especie, quantidade, data = hoje()) =>
   ({ produto_nome: p.nome, tipo: p.tipo || "", tamanho: p.tamanho || "", especie, quantidade, data });
 function ligarBusca(form) {
@@ -110,36 +118,6 @@ function formContagem() {
       await Dados.salvarEstoque(lidos.map(([p, v]) => movimento(p, "contagem", numero(v))));
     });
   ligarBusca(form);
-}
-
-function formProducao() {
-  const produtos = produtosAtivos();
-  const form = abrirJanela("O que eu produzo", `
-    <p>Marque o que é fabricado por vocês. Só esses recebem o alerta de produção.</p>
-    <input type="search" class="achar" placeholder="Procurar produto">
-    <div class="lista-estoque">${produtos.map(p => `<label class="marca"><input type="checkbox" name="p${p.id}" ${p.producao_propria ? "checked" : ""}><span>${esc(chaveProduto(p))}</span></label>`).join("")}</div>`,
-    async form => {
-      for (const p of produtos) {
-        const marcado = form[`p${p.id}`].checked;
-        if (marcado !== Boolean(p.producao_propria)) await Dados.salvarFicha(p.id, { producao_propria: marcado });
-      }
-    });
-  ligarBusca(form);
-}
-
-function formEntrada() {
-  const produtos = produtosAtivos();
-  abrirJanela("Entrada de mercadoria", `
-    <p>Para o que é comprado pronto. O que vocês fabricam entra pela sub-aba Lotes fabricados.</p>
-    <label>Produto<select name="produto" required><option value="">Escolha o produto</option>
-      ${produtos.filter(p => !p.producao_propria).map(p => `<option value="${p.id}">${esc(chaveProduto(p))}</option>`).join("")}</select></label>
-    <div class="duas">${campo("Data", "data", hoje(), 'type="date" required')}${campo("Quantidade", "quantidade", "", 'inputmode="decimal" required')}</div>`,
-    async form => {
-      const d = dados(form), p = produtos.find(x => x.id === Number(d.produto));
-      if (!p) throw new Error("escolha o produto");
-      if (!(numero(d.quantidade) > 0)) throw new Error("preencha a quantidade");
-      await Dados.salvarEstoque([movimento(p, "entrada", numero(d.quantidade), d.data)]);
-    });
 }
 
 function formEstoqueProduto(i) {
