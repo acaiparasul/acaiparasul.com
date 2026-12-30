@@ -7,36 +7,55 @@
 
   const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
 
-  async function tudo(tabela, colunas, ordem, desempate = "id") {
+  async function tudo(tabela, colunas, ordem, desempate = "id", depoisDoId = 0) {
     const linhas = [];
     for (let de = 0; ; de += 1000) {
-      const parte = ok(await sb.from(tabela).select(colunas).order(ordem).order(desempate).range(de, de + 999));
+      let consulta = sb.from(tabela).select(colunas);
+      if (depoisDoId) consulta = consulta.gt("id", depoisDoId);
+      const parte = ok(await consulta.order(ordem).order(desempate).range(de, de + 999));
       linhas.push(...parte);
       if (parte.length < 1000) return linhas;
     }
   }
 
+  // Como buscar cada parte. As que podem não existir no banco devolvem nulo, e o resto segue funcionando.
+  const opcional = busca => () => busca().catch(() => null);
+  const BUSCAS = {
+    vendas: async depoisDoId => (await tudo("vendas", "*, itens_venda(*)", "data", "id", depoisDoId)).map(v => ({ ...v, itens: v.itens_venda })),
+    clientes: () => tudo("clientes", "*", "nome"),
+    produtos: () => tudo("produtos", "*", "nome"),
+    taxas: () => tudo("taxas_pagamento", "*", "forma"),
+    contas: opcional(() => tudo("contas", "*", "vencimento")),
+    metas: opcional(async () => ok(await sb.from("metas").select("*"))),
+    prospectos: opcional(() => tudo("prospectos", "*", "nome")),
+    insumos: opcional(() => tudo("insumos", "*", "nome", "nome")),
+    lotes: opcional(() => tudo("lotes", "*", "fabricado_em")),
+    estoque: opcional(() => tudo("estoque_mov", "*", "data")),
+    extrato: opcional(() => tudo("extrato_maquininha", "*", "data")),
+  };
+  let guardado = null;
+  const mudou = new Set();
+
   const real = {
     demo: false,
     async sessao() { return ok(await sb.auth.getSession()).session; },
     async entrar(email, senha) { ok(await sb.auth.signInWithPassword({ email, password: senha })); },
-    async sair() { await sb.auth.signOut(); },
+    async sair() { guardado = null; mudou.clear(); await sb.auth.signOut(); },
+    // Na primeira vez busca tudo; depois de salvar, só o que mudou (senão cada clique recarregava milhares de vendas).
     async carregar() {
-      const [vendas, clientes, produtos, taxas] = await Promise.all([
-        tudo("vendas", "*, itens_venda(*)", "data"),
-        tudo("clientes", "*", "nome"),
-        tudo("produtos", "*", "nome"),
-        tudo("taxas_pagamento", "*", "forma"),
-      ]);
-      // Se a tabela de contas ainda não existir, o resto do sistema segue funcionando.
-      const contas = await tudo("contas", "*", "vencimento").catch(() => null);
-      const metas = await sb.from("metas").select("*").then(ok).catch(() => null);
-      const prospectos = await tudo("prospectos", "*", "nome").catch(() => null);
-      const insumos = await tudo("insumos", "*", "nome", "nome").catch(() => null);
-      const lotes = await tudo("lotes", "*", "fabricado_em").catch(() => null);
-      const estoque = await tudo("estoque_mov", "*", "data").catch(() => null);
-      const extrato = await tudo("extrato_maquininha", "*", "data").catch(() => null);
-      return { vendas: vendas.map(v => ({ ...v, itens: v.itens_venda })), clientes, produtos, taxas, contas, metas, prospectos, insumos, lotes, estoque, extrato };
+      const completo = !guardado || mudou.has("tudo");
+      const pedidos = [...mudou];
+      const quais = completo ? Object.keys(BUSCAS) : [...new Set(pedidos.map(k => k.startsWith("vendas") ? "vendas" : k))];
+      const soNovas = !completo && !mudou.has("vendasTodas");
+      const lidas = await Promise.all(quais.map(async k => {
+        if (k !== "vendas" || !soNovas) return [k, await BUSCAS[k]()];
+        const ultima = guardado.vendas.reduce((n, v) => Math.max(n, v.id), 0);
+        const novas = await BUSCAS.vendas(ultima);
+        return [k, [...guardado.vendas, ...novas].sort((a, b) => a.data.localeCompare(b.data) || a.id - b.id)];
+      }));
+      for (const k of pedidos) mudou.delete(k);
+      guardado = Object.assign(guardado || {}, Object.fromEntries(lidas));
+      return guardado;
     },
     async salvarVenda(v) { ok(await sb.rpc("salvar_venda", { v })); },
     async cancelarVenda(id) { ok(await sb.from("vendas").update({ cancelada: true }).eq("id", id)); },
@@ -91,6 +110,33 @@
         progresso(Math.min(i + 200, arquivo.vendas.length), arquivo.vendas.length);
       }
     },
+  };
+
+  // Cada gravação anota o que precisa ser buscado de novo.
+  const MUDA = {
+    salvarVenda: ["vendasNovas", "clientes"], salvarCliente: ["clientes", "vendasTodas"],
+    salvarProduto: ["produtos"], salvarFicha: ["produtos"],
+    incluirContas: ["contas"], salvarConta: ["contas"], excluirConta: ["contas"], importarContas: ["contas"],
+    salvarLote: ["lotes"], excluirLote: ["lotes"], salvarEstoque: ["estoque"],
+    renomearProduto: ["produtos", "vendasTodas", "lotes", "estoque"], incluirExtrato: ["extrato"],
+    salvarTaxa: ["taxas"], excluirTaxa: ["taxas"], salvarMetas: ["metas"], salvarProspecto: ["prospectos"],
+    importarGestao: ["produtos", "prospectos"], importar: ["tudo"],
+  };
+  for (const [nome, partes] of Object.entries(MUDA)) {
+    const gravar = real[nome];
+    real[nome] = async (...args) => {
+      // Cliente novo não muda nenhuma venda antiga.
+      const agora = nome === "salvarCliente" && !args[0].id ? ["clientes"] : partes;
+      try { return await gravar(...args); }
+      finally { for (const k of agora) mudou.add(k); }
+    };
+  }
+  // Venda cancelada: basta marcar a que já está na tela.
+  const cancelar = real.cancelarVenda;
+  real.cancelarVenda = async id => {
+    await cancelar(id);
+    const v = guardado?.vendas.find(x => x.id === id);
+    if (v) v.cancelada = true;
   };
 
   let memoria;
