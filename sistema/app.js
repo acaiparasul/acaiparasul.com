@@ -891,7 +891,7 @@ function listaProdutos(main) {
     const grupos = new Map();
     for (const p of lista) grupos.set(p.nome, [...(grupos.get(p.nome) || []), p]);
     const linha = p => `<tr><td class="filho">${esc([p.tipo, p.tamanho].filter(Boolean).join(" ") || "Único")}${p.ativo ? "" : " <small>(inativo)</small>"}</td>
-      <td class="marcar-estoque"><label><input type="checkbox" data-estoque="${p.id}" ${p.controla_estoque ? "checked" : ""}> <span>Controlar estoque</span></label>${p.controla_estoque ? `<br><label><input type="checkbox" data-propria="${p.id}" ${p.producao_propria ? "checked" : ""}> <span>Fabricação nossa</span></label>` : ""}</td>
+      <td class="marcar-estoque"><label><input type="checkbox" data-estoque="${p.id}" ${p.controla_estoque ? "checked" : ""}> <span>Controlar estoque</span></label><br><label><input type="checkbox" data-propria="${p.id}" ${p.producao_propria ? "checked" : ""}> <span>Fabricação nossa</span></label></td>
       <td class="n">${reais(Number(p.preco))}</td><td class="n">${p.custo == null ? "—" : reais(Number(p.custo))}</td>
       <td class="n">${p.custo == null || !Number(p.preco) ? "—" : `${Math.round((1 - p.custo / p.preco) * 100)}%`}</td>
       <td class="n"><button class="leve" data-custo="${p.id}">Custo</button><button class="leve" data-editar="${p.id}">Editar</button>
@@ -911,16 +911,11 @@ function listaProdutos(main) {
         desenhar();
       };
     for (const b of area.querySelectorAll("[data-renomear]")) b.onclick = () => formNomeProduto(b.dataset.renomear);
-    for (const c of area.querySelectorAll("[data-estoque]")) c.onchange = async () => {
-      c.disabled = true;
-      try { await Dados.salvarFicha(Number(c.dataset.estoque), { controla_estoque: c.checked }); db = await Dados.carregar(); desenhar(); }
-      catch (erro) { c.checked = !c.checked; c.disabled = false; avisar(`Não salvou: ${erro.message}`); }
-    };
-    for (const c of area.querySelectorAll("[data-propria]")) c.onchange = async () => {
-      c.disabled = true;
-      try { await Dados.salvarFicha(Number(c.dataset.propria), { producao_propria: c.checked }); db = await Dados.carregar(); desenhar(); }
-      catch (erro) { c.checked = !c.checked; c.disabled = false; avisar(`Não salvou: ${erro.message}`); }
-    };
+    for (const c of area.querySelectorAll("[data-estoque]"))
+      c.onchange = () => marcarProduto(achar(c.dataset.estoque), { controla_estoque: c.checked });
+    // Marcar "Fabricação nossa" já liga o controle de estoque, senão a marca não teria efeito.
+    for (const c of area.querySelectorAll("[data-propria]"))
+      c.onchange = () => marcarProduto(achar(c.dataset.propria), c.checked ? { producao_propria: true, controla_estoque: true } : { producao_propria: false });
     const verInativos = area.querySelector("#inativos");
     if (verInativos) verInativos.onclick = () => { filtro.inativos = !filtro.inativos; desenhar(); };
     const achar = id => db.produtos.find(x => x.id === Number(id));
@@ -936,6 +931,15 @@ function listaProdutos(main) {
       };
   }, `<button class="principal" id="novo">+ Produto</button>`);
   main.querySelector("#novo").onclick = () => formProduto();
+}
+
+// A tela muda na hora e a gravação segue por trás; se falhar, a marca volta.
+async function marcarProduto(p, campos, aviso) {
+  const antes = Object.fromEntries(Object.keys(campos).map(k => [k, p[k]]));
+  Object.assign(p, campos);
+  desenhar();
+  try { await Dados.salvarFicha(p.id, campos); if (aviso) avisar(aviso); }
+  catch (erro) { Object.assign(p, antes); desenhar(); avisar(`Não salvou: ${erro.message}`); }
 }
 
 const LAPIS = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19l-4 1zM14 7l3 3"/></svg>`;

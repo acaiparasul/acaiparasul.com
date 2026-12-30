@@ -79,13 +79,8 @@ function telaEstoque(main) {
         <table><tr><th>Produto</th><th class="n">Estoque</th><th></th></tr>
         ${outros.map(i => `<tr><td><button type="button" class="leve" data-p="${i.p.id}">${esc(i.nome)}</button></td><td class="n">${i.saldo === null ? "sem contagem" : qtd(i.saldo)}</td><td class="n">${tirarX(i)}</td></tr>`).join("") || `<tr><td colspan="3">Nenhum produto de revenda marcado.</td></tr>`}</table></div>`;
     // O X só tira do acompanhamento: desmarca "Controlar estoque" em Produtos.
-    for (const b of area.querySelectorAll("[data-tirar]")) b.onclick = async () => {
-      b.disabled = true;
-      try {
-        await Dados.salvarFicha(Number(b.dataset.tirar), { controla_estoque: false });
-        db = await Dados.carregar(); desenhar(); avisar("Saiu do estoque. Para voltar, marque em Produtos.");
-      } catch (erro) { b.disabled = false; avisar(`Não salvou: ${erro.message}`); }
-    };
+    for (const b of area.querySelectorAll("[data-tirar]")) b.onclick = () => marcarProduto(
+      db.produtos.find(p => p.id === Number(b.dataset.tirar)), { controla_estoque: false }, "Saiu do estoque. Para voltar, marque em Produtos.");
     for (const b of area.querySelectorAll("[data-p]")) b.onclick = () => formEstoqueProduto(itens.find(i => i.p.id === Number(b.dataset.p)));
   }, `<button class="principal" id="contagem">+ Adicionar contagem</button>`, "Produto");
   main.querySelector("#contagem").onclick = formContagem;
