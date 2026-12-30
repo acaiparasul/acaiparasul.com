@@ -137,24 +137,55 @@ function telaProspeccao(main) {
 }
 
 /* ---------- lotes de produção ---------- */
+// Produção: os lotes fabricados e o estoque, em duas sub-abas.
+function telaProducao(main) {
+  // A sub-aba do estoque só aparece depois que a tabela dele existir no banco.
+  const aba = db.estoque && filtro.subProducao === "estoque" ? "estoque" : "lotes";
+  const validar = (db.lotes || []).filter(l => l.conferir).length;
+  main.innerHTML = `<div class="sub-abas" role="group" aria-label="Produção">
+      <button type="button" data-aba="lotes" aria-pressed="${aba === "lotes"}">Lotes fabricados${validar ? ` <span class="alerta-validar">⚠ ${validar}</span>` : ""}</button>
+      ${db.estoque ? `<button type="button" data-aba="estoque" aria-pressed="${aba === "estoque"}">Estoque</button>` : ""}
+    </div><div></div>`;
+  for (const b of main.querySelectorAll("[data-aba]")) b.onclick = () => { filtro.subProducao = b.dataset.aba; desenhar(); };
+  (aba === "estoque" ? telaEstoque : telaLotes)(main.lastElementChild);
+}
+
+// Validade: um ano depois da fabricação.
+const validadeDe = data => `${Number(data.slice(0, 4)) + 1}${data.slice(4)}`.replace("-02-29", "-02-28");
+
+// Código do lote: data (DDMMAA) e sigla do sabor, como manda a ficha de produção.
+const SIGLAS = [[/zero/, "AZ"], [/leve/, "AL"], [/casadinho/, "CA"], [/a[cç]a[ií] com morango/, "AM"], [/a[cç]a[ií] tradicional$/, "AT"],
+  [/creme de cupua/, "CC"], [/sorvete.*(baunilha|bunilha)/, "SB"], [/sorvete de chocolate$/, "SC"]];
+const siglaDe = nome => SIGLAS.find(([re]) => re.test(nome.toLowerCase()))?.[1]
+  || semAcento(nome).split(/\s+/).filter(p => !["de", "com", "em", "sem", "e"].includes(p)).map(p => p[0]).join("").slice(0, 3).toUpperCase();
+const codigoDoLote = (nome, data) => `${data.slice(8, 10)}${data.slice(5, 7)}${data.slice(2, 4)}-${siglaDe(nome)}`;
+
 function telaLotes(main) {
   if (!db.lotes) return void (main.innerHTML = `<div class="cartao"><h2>Falta criar a tabela de lotes</h2><p>Rode o código dos lotes no Supabase e recarregue a página.</p></div>`);
   filtro.buscaLote ??= "";
   filtro.mesLote ??= 0;
   filtro.anoLote ??= 0;
   const anos = [...new Set([...db.lotes.map(l => Number(l.fabricado_em.slice(0, 4))), Number(hoje().slice(0, 4))])].sort();
-  comBusca(main, "Lotes", "buscaLote", (area, termo) => {
+  comBusca(main, "Lotes fabricados", "buscaLote", (area, termo) => {
     const lista = db.lotes
       .filter(l => !filtro.anoLote || Number(l.fabricado_em.slice(0, 4)) === filtro.anoLote)
       .filter(l => !filtro.mesLote || Number(l.fabricado_em.slice(5, 7)) === filtro.mesLote)
       .filter(l => semAcento(`${nomeDoLote(l)} ${l.numero}`).includes(termo))
       .sort((a, b) => b.fabricado_em.localeCompare(a.fabricado_em) || b.id - a.id);
+    const validar = lista.filter(l => l.conferir).length;
     area.innerHTML = `<p><small>${lista.length} lote(s), <b>${soma(lista, l => l.quantidade).toLocaleString("pt-BR")}</b> unidade(s)</small></p>
-      <table class="lotes"><tr><th>Fabricação</th><th>Produto</th><th>Lote</th><th class="n">Qtd.</th><th></th></tr>
-      ${lista.map(l => `<tr><td>${dataBR(l.fabricado_em)}</td><td><b>${esc(nomeDoLote(l))}</b></td><td class="num-lote">${esc(l.numero)}</td>
-        <td class="n">${Number(l.quantidade).toLocaleString("pt-BR")}</td>
-        <td class="n"><button class="leve" data-editar="${l.id}">Editar</button><button class="leve" data-excluir="${l.id}">Excluir</button></td></tr>`).join("") || `<tr><td colspan="5">Nenhum lote aqui.</td></tr>`}</table>`;
+      ${validar ? `<p class="aviso">⚠ ${validar} lote(s) para validar. Confira na ficha e toque em “Está certo”, ou corrija em “Editar”.</p>` : ""}
+      <table class="lotes"><tr><th>Fabricação</th><th>Validade</th><th>Produto</th><th>Lote</th><th class="n">Qtd.</th><th></th></tr>
+      ${lista.map(l => `<tr class="${l.conferir ? "validar" : ""}"><td>${dataBR(l.fabricado_em)}</td><td>${dataBR(validadeDe(l.fabricado_em))}</td>
+        <td><b>${esc(nomeDoLote(l))}</b>${l.materia_prima ? `<br><small>Polpa/leite: ${esc(l.materia_prima)}</small>` : ""}${l.conferir ? `<br><span class="alerta-validar">⚠ Validar: ${esc(l.conferir)}</span>` : ""}</td>
+        <td class="num-lote">${esc(l.numero)}</td><td class="n">${Number(l.quantidade).toLocaleString("pt-BR")}</td>
+        <td class="n">${l.conferir ? `<button class="leve" data-certo="${l.id}">Está certo</button>` : ""}<button class="leve" data-editar="${l.id}">Editar</button><button class="leve" data-excluir="${l.id}">Excluir</button></td></tr>`).join("") || `<tr><td colspan="6">Nenhum lote aqui.</td></tr>`}</table>`;
     const achar = id => db.lotes.find(x => x.id === Number(id));
+    for (const b of area.querySelectorAll("[data-certo]")) b.onclick = async () => {
+      b.disabled = true;
+      try { await Dados.salvarLote(Number(b.dataset.certo), { conferir: null }); db = await Dados.carregar(); desenhar(); }
+      catch (erro) { b.disabled = false; avisar(`Não salvou: ${erro.message}`); }
+    };
     for (const b of area.querySelectorAll("[data-editar]")) b.onclick = () => formLote(achar(b.dataset.editar));
     for (const b of area.querySelectorAll("[data-excluir]")) b.onclick = () => {
       const l = achar(b.dataset.excluir);
@@ -162,30 +193,67 @@ function telaLotes(main) {
     };
   }, `${seletor("mesLote", "Mês", [[0, "Todos os meses"], ...MESES.map((m, i) => [i + 1, m])], filtro.mesLote)}
       ${seletor("anoLote", "Ano", [[0, "Todos os anos"], ...anos.map(a => [a, a])], filtro.anoLote)}
-      <button class="principal" id="novo-lote">+ Lote</button>`, "Produto ou número do lote");
+      <button type="button" id="imprimir">Imprimir ficha</button>
+      <button class="principal" id="nova-producao">+ Produção</button>`, "Produto ou número do lote");
   for (const s of main.querySelectorAll(".topo select")) s.onchange = () => { filtro[s.id] = Number(s.value); desenhar(); };
-  main.querySelector("#novo-lote").onclick = () => formLote();
+  main.querySelector("#imprimir").onclick = () => window.print();
+  main.querySelector("#nova-producao").onclick = formNovaProducao;
 }
 
 const nomeDoLote = l => chaveProduto({ nome: l.produto_nome, tamanho: l.tamanho, tipo: l.tipo });
 
+// Uma produção do dia: todos os sabores de uma vez. O código e a validade saem sozinhos.
+function formNovaProducao() {
+  const jaFeitos = new Set(db.lotes.map(nomeDoLote));
+  const meu = p => p.producao_propria || jaFeitos.has(chaveProduto(p));
+  const produtos = db.produtos.filter(p => p.ativo).sort((a, b) => Number(meu(b)) - Number(meu(a)) || chaveProduto(a).localeCompare(chaveProduto(b)));
+  const form = abrirJanela("Nova produção", `
+    <div class="duas">${campo("Data de fabricação", "fabricado_em", hoje(), 'type="date" required')}
+      ${campo("Lote da polpa ou leite", "materia_prima", "", 'autocomplete="off"')}</div>
+    <p>Escreva a quantidade do que foi produzido. O código e a validade são criados sozinhos.</p>
+    <input type="search" class="achar" placeholder="Procurar produto">
+    <div class="lista-estoque">${produtos.map(p => `<label><span>${esc(chaveProduto(p))}<small></small></span><input name="q${p.id}" inputmode="decimal" autocomplete="off"></label>`).join("")}</div>`,
+    async form => {
+      const data = form.fabricado_em.value, polpa = form.materia_prima.value.trim() || null;
+      const lidos = produtos.map(p => [p, form[`q${p.id}`].value.trim()]).filter(([, v]) => v !== "");
+      if (!lidos.length) throw new Error("preencha a quantidade de pelo menos um produto");
+      const errado = lidos.find(([, v]) => !/^\d+([.,]\d+)?$/.test(v) || !(numero(v) > 0));
+      if (errado) throw new Error(`confira a quantidade de ${chaveProduto(errado[0])}`);
+      for (const [p, v] of lidos) {
+        await Dados.salvarLote(undefined, { produto_nome: p.nome, tipo: p.tipo || null, tamanho: p.tamanho || null,
+          fabricado_em: data, quantidade: numero(v), numero: codigoDoLote(p.nome, data), materia_prima: polpa });
+        // Se uma linha falhar, o que já entrou não é lançado de novo.
+        form[`q${p.id}`].value = "";
+      }
+    }, "Salvar produção");
+  ligarBusca(form);
+  // Mostra o código que cada linha preenchida vai receber.
+  const codigos = () => produtos.forEach(p => {
+    const campoQtd = form[`q${p.id}`];
+    campoQtd.parentElement.querySelector("small").textContent = campoQtd.value.trim() && form.fabricado_em.value ? ` · lote ${codigoDoLote(p.nome, form.fabricado_em.value)}` : "";
+  });
+  form.addEventListener("input", codigos);
+}
+
 function formLote(lote) {
   const opcoes = new Map(db.produtos.filter(p => p.ativo).map(p => [chaveProduto(p), { produto_nome: p.nome, tipo: p.tipo || null, tamanho: p.tamanho || null }]));
-  const atual = lote ? nomeDoLote(lote) : "";
+  const atual = nomeDoLote(lote);
   // Um lote antigo pode ser de um produto que depois foi desativado.
-  if (lote && !opcoes.has(atual)) opcoes.set(atual, { produto_nome: lote.produto_nome, tipo: lote.tipo, tamanho: lote.tamanho });
-  abrirJanela(lote ? "Editar lote" : "Novo lote", `
-    <label>Produto<select name="produto" required><option value="">Escolha o produto</option>
+  if (!opcoes.has(atual)) opcoes.set(atual, { produto_nome: lote.produto_nome, tipo: lote.tipo, tamanho: lote.tamanho });
+  abrirJanela("Editar lote", `
+    ${lote.conferir ? `<p class="aviso">⚠ ${esc(lote.conferir)}. Salvar marca como validado.</p>` : ""}
+    <label>Produto<select name="produto" required>
       ${[...opcoes.keys()].sort((a, b) => a.localeCompare(b)).map(n => `<option ${n === atual ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
-    <div class="duas">${campo("Data de fabricação", "fabricado_em", lote?.fabricado_em || hoje(), 'type="date" required')}
-      ${campo("Quantidade", "quantidade", lote?.quantidade ?? "", 'inputmode="decimal" required')}</div>
-    ${campo("Número do lote", "numero", lote?.numero || "", "required")}`,
+    <div class="duas">${campo("Data de fabricação", "fabricado_em", lote.fabricado_em, 'type="date" required')}
+      ${campo("Quantidade", "quantidade", lote.quantidade, 'inputmode="decimal" required')}</div>
+    <div class="duas">${campo("Código do lote", "numero", lote.numero, "required")}
+      ${campo("Lote da polpa ou leite", "materia_prima", lote.materia_prima || "", 'autocomplete="off"')}</div>`,
     async form => {
       const d = dados(form);
       const produto = opcoes.get(form.produto.value);
-      if (!produto) throw new Error("escolha o produto");
       if (!(numero(d.quantidade) > 0)) throw new Error("preencha a quantidade");
-      if (!d.numero) throw new Error("preencha o número do lote");
-      await Dados.salvarLote(lote?.id, { ...produto, fabricado_em: d.fabricado_em, quantidade: numero(d.quantidade), numero: d.numero });
+      if (!d.numero) throw new Error("preencha o código do lote");
+      await Dados.salvarLote(lote.id, { ...produto, fabricado_em: d.fabricado_em, quantidade: numero(d.quantidade), numero: d.numero,
+        materia_prima: d.materia_prima || null, ...(lote.conferir ? { conferir: null } : {}) });
     });
 }

@@ -161,12 +161,11 @@ function telaLogin(erro = "") {
   };
 }
 
-const PAGINAS = { painel: "Faturamento", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos", lotes: "Lotes", estoque: "Estoque", ajustes: "Ajustes" };
+const PAGINAS = { painel: "Faturamento", vendas: "Vendas", contas: "Contas", caixa: "Caixa", metas: "Metas", prospeccao: "Prospecção", clientes: "Clientes", produtos: "Produtos", producao: "Produção", ajustes: "Ajustes" };
 
 function desenhar() {
   aplicarFichas();
-  // O Estoque só entra no menu depois que a tabela dele existir no banco.
-  const paginas = Object.entries(PAGINAS).filter(([k]) => k !== "estoque" || db.estoque);
+  const paginas = Object.entries(PAGINAS);
   const pagina = paginas.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : "painel";
   app.innerHTML = `<header><img src="logo.jpg" alt=""><b>APS</b>
     <nav>${paginas.map(([k, n]) => `<a href="#${k}" class="${k === pagina ? "ativo" : ""}">${n}</a>`).join("")}</nav>
@@ -180,7 +179,7 @@ function desenhar() {
   const sair = app.querySelector("#sair");
   if (sair) sair.onclick = async () => { await Dados.sair(); db = null; telaLogin(); };
   const main = app.querySelector("main");
-  ({ painel, vendas: listaVendas, contas: listaContas, caixa: telaCaixa, metas: telaMetas, prospeccao: telaProspeccao, clientes: listaClientes, produtos: listaProdutos, lotes: telaLotes, estoque: telaEstoque, ajustes: telaAjustes })[pagina](main);
+  ({ painel, vendas: listaVendas, contas: listaContas, caixa: telaCaixa, metas: telaMetas, prospeccao: telaProspeccao, clientes: listaClientes, produtos: listaProdutos, producao: telaProducao, ajustes: telaAjustes })[pagina](main);
   if (Dados.demo) main.insertAdjacentHTML("afterbegin", `<p class="aviso">Modo demonstração: dados da planilha, neste computador. Nada é gravado.</p>`);
 }
 
@@ -900,7 +899,7 @@ function listaProdutos(main) {
       <table><tr><th>Produto</th><th class="n">Preço</th><th class="n">Custo</th><th class="n">Margem</th><th></th></tr>
       ${[...grupos].map(([nome, itens]) => {
         const aberto = Boolean(termo) || filtro.abertos.has(nome);
-        return `<tr><td colspan="5"><button class="grupo" data-grupo="${esc(nome)}" aria-expanded="${aberto}">${aberto ? "▾" : "▸"} <b>${esc(nome)}</b> <small>${itens.length} ${itens.length > 1 ? "tamanhos" : "tamanho"}</small></button></td></tr>${aberto ? itens.map(linha).join("") : ""}`;
+        return `<tr><td colspan="5"><button class="grupo" data-grupo="${esc(nome)}" aria-expanded="${aberto}">${aberto ? "▾" : "▸"} <b>${esc(nome)}</b> <small>${itens.length} ${itens.length > 1 ? "tamanhos" : "tamanho"}</small></button><button type="button" class="lapis" data-renomear="${esc(nome)}" aria-label="Mudar o nome de ${esc(nome)}" title="Mudar o nome">${LAPIS}</button></td></tr>${aberto ? itens.map(linha).join("") : ""}`;
       }).join("") || `<tr><td colspan="5">Nenhum produto.</td></tr>`}</table>`;
     for (const b of area.querySelectorAll("[data-grupo]"))
       b.onclick = () => {
@@ -908,6 +907,7 @@ function listaProdutos(main) {
         if (!filtro.abertos.delete(nome)) filtro.abertos.add(nome);
         desenhar();
       };
+    for (const b of area.querySelectorAll("[data-renomear]")) b.onclick = () => formNomeProduto(b.dataset.renomear);
     const verInativos = area.querySelector("#inativos");
     if (verInativos) verInativos.onclick = () => { filtro.inativos = !filtro.inativos; desenhar(); };
     const achar = id => db.produtos.find(x => x.id === Number(id));
@@ -923,6 +923,22 @@ function listaProdutos(main) {
       };
   }, `<button class="principal" id="novo">+ Produto</button>`);
   main.querySelector("#novo").onclick = () => formProduto();
+}
+
+const LAPIS = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19l-4 1zM14 7l3 3"/></svg>`;
+
+// Muda o nome em todos os tamanhos, e junto nas vendas, lotes e contagens já lançados.
+function formNomeProduto(antigo) {
+  abrirJanela("Nome do produto", `${campo("Nome", "nome", antigo, 'autocomplete="off" required')}
+    <p><small>Vale para todos os tamanhos. O histórico de vendas e de lotes passa a mostrar o nome novo.</small></p>`,
+    async form => {
+      const novo = dados(form).nome.replace(/\s+/g, " ");
+      if (!novo) throw new Error("escreva o nome");
+      if (novo === antigo) return;
+      if (db.produtos.some(p => p.nome !== antigo && p.nome.toLowerCase() === novo.toLowerCase())) throw new Error("já existe um produto com esse nome");
+      await Dados.renomearProduto(antigo, novo);
+      return () => filtro.abertos.delete(antigo) && filtro.abertos.add(novo);
+    });
 }
 
 function formProduto(p) {

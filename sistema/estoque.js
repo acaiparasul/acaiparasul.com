@@ -130,7 +130,7 @@ function formProducao() {
 function formEntrada() {
   const produtos = produtosAtivos();
   abrirJanela("Entrada de mercadoria", `
-    <p>Para o que é comprado pronto. O que vocês fabricam entra pela aba Lotes.</p>
+    <p>Para o que é comprado pronto. O que vocês fabricam entra pela sub-aba Lotes fabricados.</p>
     <label>Produto<select name="produto" required><option value="">Escolha o produto</option>
       ${produtos.filter(p => !p.producao_propria).map(p => `<option value="${p.id}">${esc(chaveProduto(p))}</option>`).join("")}</select></label>
     <div class="duas">${campo("Data", "data", hoje(), 'type="date" required')}${campo("Quantidade", "quantidade", "", 'inputmode="decimal" required')}</div>`,

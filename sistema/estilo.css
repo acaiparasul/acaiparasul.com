@@ -180,9 +180,10 @@ td.filho{padding-left:24px}
   table.lotes tr { display: grid; grid-template-columns: 1fr auto; border-bottom: 1px solid var(--cinza); padding: 6px 0; }
   table.lotes tr:first-child { display: none; }
   table.lotes td { border: 0; padding: 2px 4px; text-align: left; }
-  table.lotes td:nth-child(2) { grid-row: 1; grid-column: 1 / -1; }
+  table.lotes td:nth-child(3) { grid-row: 1; grid-column: 1 / -1; }
+  table.lotes td:nth-child(2)::before { content: "Validade "; color: var(--apagado); }
   table.lotes td.num-lote::before { content: "Lote "; color: var(--apagado); }
-  table.lotes td:nth-child(4)::after { content: " un."; color: var(--apagado); }
+  table.lotes td:nth-child(5)::after { content: " un."; color: var(--apagado); }
   table.lotes td:last-child:not(:first-child) { grid-column: 1 / -1; text-align: right; }
 }
 .entrega, .passo-por, .passo-tipo { display: flex; flex-direction: column; gap: 6px; }
@@ -238,3 +239,17 @@ header #olho { display: grid; place-items: center; flex: none; width: 38px; heig
 .ajustes .maquininhas { padding-left: 18px; }
 /* Linha de cada maquininha no quadro de taxas do Caixa. */
 tr.maquina td { font-weight: 600; background: #F2EDE8; }
+/* Produção: sub-abas, alerta de lote a validar e a ficha impressa. */
+.sub-abas { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.sub-abas button[aria-pressed="true"] { background: var(--vinho); border-color: var(--vinho); color: #fff; }
+.alerta-validar { display: inline-block; background: #f2c14e; color: #1A0A14; border-radius: 99px; padding: 1px 8px; font-size: 12px; font-weight: 600; }
+tr.validar td { background: #fdf3d8; }
+@media print {
+  header, nav, .sub-abas, .filtros, .aviso, .alerta-validar, table.lotes button { display: none !important; }
+  table.lotes { font-size: 12px; }
+  tr.validar td { background: none; }
+}
+/* Lápis discreto ao lado do nome do produto. */
+.lapis { background: none; border: 0; padding: 2px 6px; margin-left: 4px; color: var(--apagado); vertical-align: middle; opacity: .6; }
+.lapis:hover, .lapis:focus-visible { opacity: 1; color: var(--vinho); }
+td button.grupo { display: inline-block; width: auto; vertical-align: middle; }

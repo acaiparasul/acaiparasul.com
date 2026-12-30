@@ -62,6 +62,7 @@
     },
     async excluirLote(id) { ok(await sb.from("lotes").delete().eq("id", id)); },
     async salvarEstoque(lista) { ok(await sb.from("estoque_mov").insert(lista)); },
+    async renomearProduto(antigo, novo) { ok(await sb.rpc("renomear_produto", { antigo, novo })); },
     async incluirExtrato(lista) {
       ok(await sb.from("extrato_maquininha").upsert(lista, { onConflict: "chave", ignoreDuplicates: true }));
     },
@@ -137,7 +138,9 @@
         insumos: fichas.insumos,
         contas,
         metas: [],
-        lotes: [],
+        // Só na demonstração: três lotes das fichas, um deles para validar.
+        lotes: [["Açaí Tradicional", "Caixa", "5L", "2026-12-04", 23, "08"], ["Sorvete de Chocolate", "Pote", "4L", "2026-07-14", 9, "1202", "numa folha está 14/07 e na outra 21/07"], ["Açaí com Morango", "Caixa", "5L", "2026-11-24", 6, "07"]]
+          .map(([produto_nome, tipo, tamanho, fabricado_em, quantidade, numero, conferir], i) => ({ id: i + 1, produto_nome, tipo, tamanho, fabricado_em, quantidade, numero, conferir, criado_em: "2026-12-01" })),
         prospectos: gestao.prospectos.map((p, i) => ({ id: i + 1, ...p })),
         clientes,
         vendas: a.vendas.map((v, i) => nova(v, i + 1, clientes)),
@@ -177,6 +180,10 @@
     },
     async excluirLote(id) { memoria.lotes = memoria.lotes.filter(x => x.id !== id); },
     async salvarEstoque(lista) { for (const m of lista) memoria.estoque.push({ ...m, criado_em: new Date().toISOString(), id: memoria.estoque.length + 1 }); },
+    async renomearProduto(antigo, novo) {
+      for (const p of memoria.produtos) if (p.nome === antigo) p.nome = novo;
+      for (const x of [...memoria.vendas.flatMap(v => v.itens), ...memoria.lotes, ...memoria.estoque]) if (x.produto_nome === antigo) x.produto_nome = novo;
+    },
     async incluirExtrato(lista) { for (const p of lista) memoria.extrato.push({ ...p, id: memoria.extrato.length + 1 }); },
     async salvarTaxa(id, campos) {
       if (id) Object.assign(memoria.taxas.find(x => x.id === id), campos);
