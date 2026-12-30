@@ -924,10 +924,9 @@ function listaProdutos(main) {
     for (const b of area.querySelectorAll("[data-custo]"))
       b.onclick = () => formCusto(achar(b.dataset.custo));
     for (const b of area.querySelectorAll("[data-ativo]"))
-      b.onclick = async () => {
+      b.onclick = () => {
         const p = achar(b.dataset.ativo);
-        try { await Dados.salvarProduto({ id: p.id, ativo: !p.ativo }); db = await Dados.carregar(); desenhar(); }
-        catch (erro) { avisar(`Não salvou: ${erro.message}`); }
+        marcarProduto(p, { ativo: !p.ativo });
       };
   }, `<button class="principal" id="novo">+ Produto</button>`);
   main.querySelector("#novo").onclick = () => formProduto();
@@ -959,18 +958,35 @@ function formNomeProduto(antigo) {
 }
 
 function formProduto(p) {
+  const unicos = campo => [...new Set(db.produtos.map(x => x[campo]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const lista = (id, valores) => `<datalist id="${id}">${valores.map(v => `<option value="${esc(v)}"></option>`).join("")}</datalist>`;
+  const nomes = unicos("nome");
   // O custo só entra quando a coluna existe (fase 3).
-  abrirJanela(p ? "Editar produto" : "Novo produto",
-    `${p ? `<p><b>${esc(chaveProduto(p))}</b></p>` : `${campo("Nome do produto", "nome", "", "required")}
-       <div class="duas">${campo("Tamanho (ex.: 5L)", "tamanho")}${campo("Tipo (ex.: Caixa, Pote, Copo)", "tipo")}</div>`}
+  const form = abrirJanela(p ? "Editar produto" : "Novo produto",
+    `${p ? `<p><b>${esc(chaveProduto(p))}</b></p>` : `<div>${campo("Produto (escolha um que já existe ou escreva um novo)", "nome", "", 'list="lista-nomes" autocomplete="off" required')}
+       <small id="ja-tem" aria-live="polite"></small></div>
+       <div class="duas">${campo("Tamanho (ex.: 5L)", "tamanho", "", 'list="lista-tamanhos" autocomplete="off"')}${campo("Tipo (ex.: Caixa, Pote, Copo)", "tipo", "", 'list="lista-tipos" autocomplete="off"')}</div>
+       ${lista("lista-nomes", nomes)}${lista("lista-tamanhos", unicos("tamanho"))}${lista("lista-tipos", unicos("tipo"))}`}
      <div class="duas">${campo("Preço de venda", "preco", p?.preco, 'inputmode="decimal" required')}
        ${p?.ficha ? "" : campo("Custo de uma unidade", "custo", p?.custo, 'inputmode="decimal"')}</div>
      ${p?.ficha ? "<p><small>O custo deste produto vem da ficha, no botão Custo.</small></p>" : ""}`,
     async form => {
       const d = dados(form);
       const valores = { preco: numero(d.preco), ...(p?.ficha ? {} : d.custo ? { custo: numero(d.custo) } : p?.custo != null ? { custo: null } : {}) };
-      await Dados.salvarProduto(p ? { id: p.id, ...valores } : { nome: d.nome, tamanho: d.tamanho, tipo: d.tipo, ativo: true, ...valores });
+      if (p) return void await Dados.salvarProduto({ id: p.id, ...valores });
+      // Vale a grafia que já está cadastrada, para não criar o mesmo produto duas vezes.
+      const nome = acharIgual(nomes, d.nome) || d.nome;
+      const tamanho = acharIgual(unicos("tamanho"), d.tamanho) || d.tamanho, tipo = acharIgual(unicos("tipo"), d.tipo) || d.tipo;
+      const igual = db.produtos.find(x => x.nome === nome && (x.tamanho || "") === tamanho && (x.tipo || "") === tipo);
+      if (igual) throw new Error(igual.ativo ? "esse tamanho já está cadastrado" : "esse tamanho já existe, desativado: mostre os desativados e toque em Ativar");
+      await Dados.salvarProduto({ nome, tamanho, tipo, ativo: true, ...valores });
+      return () => { filtro.abertos.add(nome); desenhar(); };
     });
+  if (!p) form.nome.oninput = () => {
+    const nome = acharIgual(nomes, form.nome.value.trim());
+    form.querySelector("#ja-tem").textContent = nome
+      ? `Já tem: ${db.produtos.filter(x => x.nome === nome).map(x => [x.tipo, x.tamanho].filter(Boolean).join(" ") || "Único").join(", ")}. Escreva o tamanho novo.` : "";
+  };
 }
 
 /* ---------- financeiro ---------- */

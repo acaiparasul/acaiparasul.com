@@ -181,10 +181,13 @@ function telaLotes(main) {
         <td class="num-lote">${esc(l.numero)}</td><td class="n">${Number(l.quantidade).toLocaleString("pt-BR")}</td>
         <td class="n">${l.conferir ? `<button class="leve" data-certo="${l.id}">Está certo</button>` : ""}<button class="leve" data-editar="${l.id}">Editar</button><button class="leve" data-excluir="${l.id}">Excluir</button></td></tr>`).join("") || `<tr><td colspan="6">Nenhum lote aqui.</td></tr>`}</table>`;
     const achar = id => db.lotes.find(x => x.id === Number(id));
+    // Como nos produtos: a tela muda na hora e a gravação segue por trás.
     for (const b of area.querySelectorAll("[data-certo]")) b.onclick = async () => {
-      b.disabled = true;
-      try { await Dados.salvarLote(Number(b.dataset.certo), { conferir: null }); db = await Dados.carregar(); desenhar(); }
-      catch (erro) { b.disabled = false; avisar(`Não salvou: ${erro.message}`); }
+      const l = achar(b.dataset.certo), antes = l.conferir;
+      l.conferir = null;
+      desenhar();
+      try { await Dados.salvarLote(l.id, { conferir: null }); }
+      catch (erro) { l.conferir = antes; desenhar(); avisar(`Não salvou: ${erro.message}`); }
     };
     for (const b of area.querySelectorAll("[data-editar]")) b.onclick = () => formLote(achar(b.dataset.editar));
     for (const b of area.querySelectorAll("[data-excluir]")) b.onclick = () => {
