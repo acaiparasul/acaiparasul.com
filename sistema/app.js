@@ -1024,14 +1024,30 @@ function somarDias(data, n) {
 }
 const fornecedores = () => [...new Set(db.contas.map(c => c.fornecedor).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
+// As seguintes da mesma compra: gravadas juntas, com a mesma descrição, ainda não pagas e com vencimento depois desta.
+const seguintesDa = conta => db.contas.filter(c => c.id !== conta.id && c.criado_em === conta.criado_em && !c.pago_em && c.vencimento > conta.vencimento
+  && c.descricao === conta.descricao && c.natureza === conta.natureza && (c.fornecedor || "") === (conta.fornecedor || "") && (c.parcelas || 0) === (conta.parcelas || 0))
+  .sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+
+function excluirConta(c) {
+  const seguintes = seguintesDa(c), texto = `Excluir "${c.descricao}" de ${dataBR(c.vencimento)}? Não dá para desfazer.`;
+  if (!seguintes.length) return confirmar("Excluir conta", texto, "Excluir", () => Dados.excluirConta(c.id));
+  abrirJanela("Excluir conta", `<p>${esc(texto)}</p>
+    <label class="liga"><input type="radio" name="quais" value="uma" checked> <span>Só esta</span></label>
+    <label class="liga"><input type="radio" name="quais" value="todas"> <span>Esta e ${seguintes.length === 1 ? "a próxima pendente" : `as próximas ${seguintes.length} pendentes`} (até ${dataBR(seguintes.at(-1).vencimento)})</span></label>
+    <small>As já pagas não são excluídas.</small>`,
+    async form => {
+      // Esta por último: se falhar no meio, ela continua na tela para tentar de novo.
+      if (form.quais.value === "todas") for (const x of seguintes) await Dados.excluirConta(x.id);
+      await Dados.excluirConta(c.id);
+    }, "Excluir");
+}
+
 function formConta(conta) {
   const categorias = [...new Set(["Mercadoria", ...db.contas.map(c => c.categoria)])].sort();
   const escolha = (nome, opcoes, atual) => `<input type="hidden" name="${nome}" value="${atual}"><div class="tamanhos escolha" data-campo="${nome}" role="group">${opcoes
     .map(([v, n]) => `<button type="button" data-v="${v}" aria-pressed="${v === atual}">${n}</button>`).join("")}</div>`;
-  // As seguintes da mesma compra: gravadas juntas, com a mesma descrição, ainda não pagas e com vencimento depois desta.
-  const seguintes = !conta ? [] : db.contas.filter(c => c.id !== conta.id && c.criado_em === conta.criado_em && !c.pago_em && c.vencimento > conta.vencimento
-    && c.descricao === conta.descricao && c.natureza === conta.natureza && (c.fornecedor || "") === (conta.fornecedor || "") && (c.parcelas || 0) === (conta.parcelas || 0))
-    .sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+  const seguintes = conta ? seguintesDa(conta) : [];
   const form = abrirJanela(conta ? "Editar conta" : "Nova conta", `
     <div class="duas">
       ${campo("Fornecedor (se for compra)", "fornecedor", conta?.fornecedor || "", 'autocomplete="off"')}
@@ -1171,7 +1187,7 @@ function listaContas(main) {
     b.onclick = () => formConta(achar(b.dataset.editar));
   for (const b of main.querySelectorAll("[data-excluir]"))
     b.onclick = () => { const c = achar(b.dataset.excluir);
-      confirmar("Excluir conta", `Excluir "${c.descricao}" de ${dataBR(c.vencimento)}? Não dá para desfazer.`, "Excluir", () => Dados.excluirConta(c.id)); };
+      excluirConta(c); };
 }
 
 // Até onde vai o extrato enviado de cada maquininha.
