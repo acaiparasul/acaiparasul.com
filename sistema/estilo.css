@@ -260,3 +260,5 @@ td button.grupo { display: inline-block; width: auto; vertical-align: middle; }
 .linha-estoque .termo { flex: 1; min-width: 0; }
 button.tirar { border: 0; background: none; color: var(--apagado); font-size: 20px; line-height: 1; padding: 6px 8px; }
 button.tirar:hover, button.tirar:focus-visible { color: var(--vinho); }
+dialog .liga { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
+dialog .liga input { width: 20px; height: 20px; flex: none; accent-color: var(--vinho); }

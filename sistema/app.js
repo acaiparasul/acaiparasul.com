@@ -1028,6 +1028,10 @@ function formConta(conta) {
   const categorias = [...new Set(["Mercadoria", ...db.contas.map(c => c.categoria)])].sort();
   const escolha = (nome, opcoes, atual) => `<input type="hidden" name="${nome}" value="${atual}"><div class="tamanhos escolha" data-campo="${nome}" role="group">${opcoes
     .map(([v, n]) => `<button type="button" data-v="${v}" aria-pressed="${v === atual}">${n}</button>`).join("")}</div>`;
+  // As seguintes da mesma compra: gravadas juntas, com a mesma descrição, ainda não pagas e com vencimento depois desta.
+  const seguintes = !conta ? [] : db.contas.filter(c => c.id !== conta.id && c.criado_em === conta.criado_em && !c.pago_em && c.vencimento > conta.vencimento
+    && c.descricao === conta.descricao && c.natureza === conta.natureza && (c.fornecedor || "") === (conta.fornecedor || "") && (c.parcelas || 0) === (conta.parcelas || 0))
+    .sort((a, b) => a.vencimento.localeCompare(b.vencimento));
   const form = abrirJanela(conta ? "Editar conta" : "Nova conta", `
     <div class="duas">
       ${campo("Fornecedor (se for compra)", "fornecedor", conta?.fornecedor || "", 'autocomplete="off"')}
@@ -1047,6 +1051,8 @@ function formConta(conta) {
       ${campo("Pago em (em branco se não pagou)", "pago_em", conta?.pago_em, 'type="date"')}
     </div>
     <div class="parcelas so-parcelado" aria-live="polite"></div>
+    ${seguintes.length ? `<label class="liga"><input type="checkbox" name="seguintes" checked> <span>Corrigir também ${seguintes.length === 1 ? "a próxima" : `as próximas ${seguintes.length}`} (até ${dataBR(seguintes.at(-1).vencimento)})</span></label>
+      <small>Vale para o que você mudar em valor, descrição, fornecedor, categoria e tipo. As datas e as já pagas não mudam.</small>` : ""}
     <datalist id="categorias">${categorias.map(c => `<option value="${esc(c)}">`).join("")}</datalist>`,
     async form => {
       const f = dados(form);
@@ -1054,7 +1060,15 @@ function formConta(conta) {
       if (!descricao) throw new Error("preencha o fornecedor ou a descrição");
       const base = { descricao, fornecedor: f.fornecedor || null, categoria: f.categoria || (f.fornecedor ? "Mercadoria" : "Outros"),
         natureza: f.natureza, criterio: f.criterio, valor: numero(f.valor), vencimento: f.vencimento };
-      if (conta) return void await Dados.salvarConta(conta.id, { ...base, pago_em: f.pago_em || null });
+      if (conta) {
+        // Para as próximas vai só o que mudou agora, para não apagar diferença de centavos entre parcelas.
+        const mudou = Object.fromEntries(["descricao", "fornecedor", "categoria", "natureza", "criterio", "valor"]
+          .filter(k => k === "valor" ? base.valor !== Number(conta.valor) : (base[k] || "") !== (conta[k] || ""))
+          .map(k => [k, base[k]]));
+        // Primeiro as próximas: se falhar no meio, esta continua igual e dá para salvar de novo.
+        if (form.seguintes?.checked && Object.keys(mudou).length) for (const c of seguintes) await Dados.salvarConta(c.id, mudou);
+        return void await Dados.salvarConta(conta.id, { ...base, pago_em: f.pago_em || null });
+      }
       if (!(base.valor > 0)) throw new Error("preencha o valor");
       const linhas = f.modo === "parcelado"
         ? [...form.querySelectorAll(".parcelas .parcela")].map((l, i, todas) => ({ vencimento: l.querySelector("[type=date]").value,

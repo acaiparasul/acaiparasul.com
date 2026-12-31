@@ -218,7 +218,7 @@
       memoria.clientes.push(novo);
       return novo;
     },
-    async incluirContas(lista) { for (const c of lista) memoria.contas.push({ ...c, id: Math.max(0, ...memoria.contas.map(x => x.id)) + 1 }); },
+    async incluirContas(lista) { const criado_em = new Date().toISOString(); for (const c of lista) memoria.contas.push({ ...c, criado_em, id: Math.max(0, ...memoria.contas.map(x => x.id)) + 1 }); },
     async salvarConta(id, campos) { Object.assign(memoria.contas.find(x => x.id === id), campos); },
     async excluirConta(id) { memoria.contas = memoria.contas.filter(x => x.id !== id); },
     async salvarLote(id, campos) {
