@@ -1145,7 +1145,7 @@ function listaContas(main) {
     : filtro.situacao === "atrasadas" ? atrasadas : filtro.situacao === "pagas" ? pagasDoMes : [...doMes]).sort((a, b) => a.vencimento.localeCompare(b.vencimento));
   const anos = Object.fromEntries([...new Set([...db.contas.map(c => c.vencimento.slice(0, 4)), String(filtro.ano)])].sort().map(a => [a, a]));
 
-  main.innerHTML = `<div class="topo"><h1>Contas</h1><div class="filtros">
+  main.innerHTML = `<div class="topo fixo"><h1>Contas</h1><div class="filtros">
       ${seletor("natureza", "De quem", NATUREZAS, filtro.natureza)}
       ${seletor("criterio", "Tipo", [["", "Fixas e variáveis"], ["Fixa", "Fixas"], ["Variável", "Variáveis"]], filtro.criterio || "")}
       ${todos.length ? seletor("fornecedor", "Fornecedor", [["", "Todos os fornecedores"], ...todos.map(x => [esc(x), esc(x)])], esc(filtro.fornecedor || "")) : ""}
@@ -1168,6 +1168,7 @@ function listaContas(main) {
         <td class="n"><span class="chave" role="group" aria-label="Situação">${[["1", "Paga"], ["", "Pendente"]].map(([v, n]) => `<button data-pagar="${c.id}" data-paga="${v}" aria-pressed="${Boolean(c.pago_em) === Boolean(v)}">${n}</button>`).join("")}</span><button class="leve" data-editar="${c.id}">Editar</button><button class="leve" data-excluir="${c.id}">Excluir</button></td></tr>`).join("")
         || `<tr><td colspan="4">Nenhuma conta aqui.</td></tr>`}</table></div>`;
 
+  alturaMenu();
   for (const s of main.querySelectorAll(".topo select"))
     s.onchange = () => { filtro[s.id] = ["mes", "ano"].includes(s.id) ? Number(s.value) : s.value; desenhar(); };
   main.querySelector("#nova").onclick = () => formConta();
@@ -1451,6 +1452,13 @@ function telaCaixa(main) {
   for (const m of main.querySelectorAll(".mes"))
     m.onmouseenter = m.onfocus = m.onclick = () => { main.querySelector(".dica").textContent = m.dataset.dica; };
 }
+
+// A barra fixa de cada tela fica logo abaixo do menu, que muda de altura conforme a largura.
+function alturaMenu() {
+  const menu = document.querySelector("header");
+  if (menu) document.documentElement.style.setProperty("--altura-menu", `${menu.offsetHeight}px`);
+}
+addEventListener("resize", alturaMenu);
 
 async function iniciar() {
   if (!window.Dados) { app.innerHTML = `<div class="login"><form><img src="logo.jpg" alt="APS"><p>O sistema ainda está sendo configurado.</p></form></div>`; return; }
